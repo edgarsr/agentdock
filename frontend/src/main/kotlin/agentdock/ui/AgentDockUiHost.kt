@@ -36,13 +36,18 @@ import org.cef.misc.BoolRef
 import org.cef.network.CefRequest
 import java.awt.AWTEvent
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.FlowLayout
+import java.awt.GridBagLayout
 import java.awt.KeyboardFocusManager
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.KeyEvent
 import java.awt.dnd.DropTarget
+import javax.swing.Box
+import javax.swing.BoxLayout
 import javax.swing.Icon
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -262,6 +267,56 @@ class AgentDockUiHost(
         moveContentTo(currentSurface())
     }
 
+    private fun showRecoveryStatus(message: String) {
+        val box = JPanel().apply {
+            isOpaque = false
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            add(JLabel(message).apply { alignmentX = Component.CENTER_ALIGNMENT })
+            add(Box.createVerticalStrut(8))
+            add(JButton("Reload").apply {
+                alignmentX = Component.CENTER_ALIGNMENT
+                addActionListener { reloadBrowser() }
+            })
+        }
+        val panel = JPanel(GridBagLayout()).apply {
+            isOpaque = false
+            add(box)
+        }
+        showStatus(panel)
+    }
+
+    private inline fun runJcef(target: JBCefBrowser, action: () -> Unit) {
+        if (target.isDisposed) return
+        try {
+            action()
+        } catch (_: IllegalStateException) {
+            onBrowserDisconnected(target)
+        }
+    }
+
+    private fun onBrowserDisconnected(target: JBCefBrowser) {
+        ApplicationManager.getApplication().invokeLater({
+            if (project.isDisposed || browser !== target) return@invokeLater
+            disposeBrowser(target, jcefUi)
+            showRecoveryStatus("Browser process was disconnected.")
+        }, ModalityState.any())
+    }
+
+    private fun disposeBrowser(target: JBCefBrowser, ui: JcefUi?) {
+        if (browser === target) browser = null
+        if (jcefUi === ui) jcefUi = null
+        if (ui != null) bridge?.detach(ui)
+        dropTarget?.component = null
+        dropTarget = null
+        runCatching { Disposer.dispose(target) }
+    }
+
+    private fun reloadBrowser() {
+        if (project.isDisposed || browser != null) return
+        showStatus(loadingPanel)
+        createBrowser()
+    }
+
     private fun startBrowser() {
         if (browserStarted) return
         browserStarted = true
@@ -307,15 +362,21 @@ class AgentDockUiHost(
     }
 
     private fun createBrowser() {
+        var createdBrowser: JBCefBrowser? = null
+        var createdUi: JcefUi? = null
         try {
             val browser = JBCefBrowser()
+            createdBrowser = browser
             this.browser = browser
+            Disposer.register(this, browser)
             installDirectJcefInput(browser)
-            dropTarget = JcefDragAndDropSupport.install(project, browser)
+            dropTarget = JcefDragAndDropSupport.install(project, browser) { onBrowserDisconnected(browser) }
 
             val bridge = bridge()
-            val ui = JcefUi(project, browser, bridge) { loadContent(browser) }
+            val ui = JcefUi(project, browser, bridge, { loadContent(browser) }) { onBrowserDisconnected(browser) }
+            createdUi = ui
             jcefUi = ui
+            Disposer.register(browser, ui)
             ui.install()
             bridge.claim(ui)
             installNavigationGuard(browser, bridge)
@@ -323,10 +384,13 @@ class AgentDockUiHost(
             browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
                 override fun onLoadEnd(cefBrowser: CefBrowser, frame: CefFrame, httpStatusCode: Int) {
                     if (frame.isMain) {
-                        cefBrowser.executeJavaScript(ui.invokeApiScript(), cefBrowser.url, 0)
-                        val start = if (bridge.isActive(ui)) BridgeScripts.bridgeApi("jcef") else BridgeScripts.ELSEWHERE
-                        cefBrowser.executeJavaScript(start, cefBrowser.url, 0)
-                        cefBrowser.executeJavaScript(BridgeScripts.cursorTracking(), cefBrowser.url, 0)
+                        runJcef(browser) {
+                            val url = cefBrowser.url ?: ""
+                            cefBrowser.executeJavaScript(ui.invokeApiScript(), url, 0)
+                            val start = if (bridge.isActive(ui)) BridgeScripts.bridgeApi("jcef") else BridgeScripts.ELSEWHERE
+                            cefBrowser.executeJavaScript(start, url, 0)
+                            cefBrowser.executeJavaScript(BridgeScripts.cursorTracking(), url, 0)
+                        }
                         ApplicationManager.getApplication().invokeLater({
                             applyUiZoom(FrontendSettings.current.uiZoomPercent)
                         }, ModalityState.any())
@@ -337,17 +401,16 @@ class AgentDockUiHost(
             browser.component.addKeyListener(object : java.awt.event.KeyAdapter() {
                 override fun keyPressed(e: KeyEvent) {
                     if (e.keyCode == KeyEvent.VK_F12) {
-                        browser.openDevtools()
+                        runJcef(browser) { browser.openDevtools() }
                     }
                 }
             })
 
-            Disposer.register(this, browser)
-            Disposer.register(browser, ui)
             showStatus(browser.component)
             loadWhenSized(browser)
         } catch (e: Exception) {
-            showStatus(JLabel("Error initializing browser: ${e.message}"))
+            createdBrowser?.let { disposeBrowser(it, createdUi) }
+            showRecoveryStatus("Error initializing browser: ${e.message}")
         }
     }
 
@@ -391,7 +454,7 @@ class AgentDockUiHost(
         if (component.width > 0) return loadContent(browser)
         component.addComponentListener(object : ComponentAdapter() {
             override fun componentResized(e: ComponentEvent) {
-                if (component.width == 0) return
+                if (browser.isDisposed || component.width == 0) return
                 component.removeComponentListener(this)
                 loadContent(browser)
             }
@@ -400,34 +463,40 @@ class AgentDockUiHost(
 
     private fun loadContent(browser: JBCefBrowser) {
         pageHtml = AssetLoader.loadAndInlineAssets(javaClass).toByteArray(Charsets.UTF_8)
-        if (browser.cefBrowser.url == PAGE_URL) {
-            browser.cefBrowser.reloadIgnoreCache()
-        } else {
-            browser.loadURL(PAGE_URL)
+        runJcef(browser) {
+            if (browser.cefBrowser.url == PAGE_URL) {
+                browser.cefBrowser.reloadIgnoreCache()
+            } else {
+                browser.loadURL(PAGE_URL)
+            }
         }
     }
 
     private fun applyUiZoom(percent: Int) {
         val browser = browser ?: return
-        if (browser.isDisposed) return
         val target = percent.coerceIn(25, 500) / 100.0
-        if (kotlin.math.abs(browser.zoomLevel - target) < 0.005) return
-        browser.zoomLevel = target
+        runJcef(browser) {
+            if (kotlin.math.abs(browser.zoomLevel - target) < 0.005) return
+            browser.zoomLevel = target
+        }
     }
 
     private fun applyZoomShortcut(keyCode: Int) {
         val browser = browser ?: return
-        if (browser.isDisposed) return
-        val current = kotlin.math.round(browser.zoomLevel * 100.0).toInt().coerceIn(25, 500)
-        val next = nextUiZoomPercent(current, keyCode)
-        applyUiZoom(next)
-        jcefUi?.pushUiZoom(next)
+        var next: Int? = null
+        runJcef(browser) {
+            val current = kotlin.math.round(browser.zoomLevel * 100.0).toInt().coerceIn(25, 500)
+            next = nextUiZoomPercent(current, keyCode)
+        }
+        val zoom = next ?: return
+        applyUiZoom(zoom)
+        jcefUi?.pushUiZoom(zoom)
     }
 
     private fun installDirectJcefInput(browser: JBCefBrowser) {
         val dispatcher = object : IdeEventQueue.NonLockedEventDispatcher {
             override fun dispatch(e: AWTEvent): Boolean {
-                if (e !is KeyEvent) return false
+                if (e !is KeyEvent || browser.isDisposed) return false
 
                 val focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
                 if (focusOwner == null ||
@@ -447,11 +516,11 @@ class AgentDockUiHost(
                 }
 
                 if (!e.shouldGoDirectlyToJcef()) return false
-                browser.cefBrowser.sendKeyEvent(e)
+                runJcef(browser) { browser.cefBrowser.sendKeyEvent(e) }
                 return true
             }
         }
-        IdeEventQueue.getInstance().addDispatcher(dispatcher, this)
+        IdeEventQueue.getInstance().addDispatcher(dispatcher, browser)
     }
 
     override fun dispose() {

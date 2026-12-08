@@ -33,6 +33,7 @@ internal class JcefUi(
     private val browser: JBCefBrowser,
     private val bridge: FrontendBridge,
     private val load: () -> Unit,
+    private val onDisconnected: () -> Unit,
 ) : UiSink, Disposable {
 
     private val commands = FrontendCommands()
@@ -72,10 +73,17 @@ internal class JcefUi(
     override fun eval(js: String) {
         if (browser.isDisposed) return
         ApplicationManager.getApplication().invokeLater({
-            if (!browser.isDisposed) {
-                browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url ?: "", 0)
-            }
+            runJcef { browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url ?: "", 0) }
         }, ModalityState.any())
+    }
+
+    private inline fun runJcef(action: () -> Unit) {
+        if (browser.isDisposed) return
+        try {
+            action()
+        } catch (_: IllegalStateException) {
+            onDisconnected()
+        }
     }
 
     override fun reload() {
@@ -93,7 +101,7 @@ internal class JcefUi(
     private fun installLocalCommands() {
         commands.register("cursor") { cursorType ->
             ApplicationManager.getApplication().invokeLater({
-                if (!browser.isDisposed) {
+                runJcef {
                     browser.cefBrowser.uiComponent.cursor = Cursor.getPredefinedCursor(awtCursor(cursorType))
                 }
             }, ModalityState.any())
@@ -107,7 +115,7 @@ internal class JcefUi(
 
         commands.register("readUiZoom") {
             ApplicationManager.getApplication().invokeLater({
-                if (!browser.isDisposed) {
+                runJcef {
                     pushUiZoom(kotlin.math.round(browser.zoomLevel * 100.0).toInt().coerceIn(25, 500))
                 }
             }, ModalityState.any())
@@ -182,6 +190,6 @@ internal class JcefUi(
 
     override fun dispose() {
         browser.component.removeHierarchyListener(visibilityListener)
-        Disposer.dispose(query)
+        runCatching { Disposer.dispose(query) }
     }
 }

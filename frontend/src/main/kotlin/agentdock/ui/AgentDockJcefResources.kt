@@ -70,7 +70,7 @@ private class JcefResourceHandler(
             synchronized(this@JcefResourceHandler) {
                 if (cancelled) return@launch
                 resource = loaded
-                callback.Continue()
+                runCatching { callback.Continue() }
             }
         }
         return true

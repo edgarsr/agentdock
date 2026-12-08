@@ -130,6 +130,12 @@ internal class FrontendBridge(
         return sink === next
     }
 
+    /** Clears [page] as the active sink without notifying it, e.g. when its browser disconnected. */
+    @Synchronized
+    fun detach(page: UiSink) {
+        if (sink === page) sink = null
+    }
+
     fun isActive(page: UiSink): Boolean = sink === page
 
     val shownInBrowser: Boolean get() = sink is WebUi

@@ -11,18 +11,23 @@ import java.io.File
 
 object JcefDragAndDropSupport {
 
-    fun install(project: Project, browser: JBCefBrowser): DropTarget {
+    fun install(project: Project, browser: JBCefBrowser, onDisconnected: () -> Unit): DropTarget {
         return DropTarget(browser.component, object : DropTargetAdapter() {
             private fun isAcceptable(dtde: DropTargetDragEvent): Boolean =
                 dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor) ||
                 dtde.isDataFlavorSupported(DataFlavor.stringFlavor)
 
             private fun setDragHighlight(on: Boolean) {
+                if (browser.isDisposed) return
                 val js = if (on)
                     "window.dispatchEvent(new CustomEvent('drag-highlight', { detail: { active: true } }));"
                 else
                     "window.dispatchEvent(new CustomEvent('drag-highlight', { detail: { active: false } }));"
-                browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url, 0)
+                try {
+                    browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url ?: "", 0)
+                } catch (_: IllegalStateException) {
+                    onDisconnected()
+                }
             }
 
             override fun dragEnter(dtde: DropTargetDragEvent) {
