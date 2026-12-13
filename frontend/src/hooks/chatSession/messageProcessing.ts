@@ -189,9 +189,9 @@ function applyOneChunk(messages: Message[], chunk: ContentChunk): Message[] {
 function buildBlocks(chunk: ContentChunk): RichContentBlock[] {
   switch (chunk.type) {
     case 'elicitation_answer':
-      return [{ type: 'elicitation_answer', text: chunk.text || '', answers: chunk.answers }];
+      return [{ type: 'elicitation_answer', text: chunk.text || '', answers: chunk.answers, timestamp: chunk.timestamp }];
     case 'steering_prompt':
-      return [{ type: 'steering_prompt', blocks: chunk.blocks || [] }];
+      return [{ type: 'steering_prompt', blocks: chunk.blocks || [], timestamp: chunk.timestamp }];
     case 'thinking':
       return [{
         type: 'exploring',

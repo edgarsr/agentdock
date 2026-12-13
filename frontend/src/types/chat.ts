@@ -32,7 +32,7 @@ export interface ChatAttachment {
 export interface TextBlock { type: 'text'; text: string; }
 /** A user's form reply within an existing prompt, rather than a new prompt. */
 export interface ElicitationAnswer { question: string; answer: string; }
-export interface ElicitationAnswerBlock { type: 'elicitation_answer'; text: string; answers?: ElicitationAnswer[]; }
+export interface ElicitationAnswerBlock { type: 'elicitation_answer'; text: string; answers?: ElicitationAnswer[]; timestamp?: number; }
 // A stored prompt's image has an empty `data` and is served by `storedImageUrl(storedImage)`.
 export interface ImageBlock { type: 'image'; data: string; mimeType: string; isInline?: boolean; storedImage?: string; }
 export interface AudioBlock { type: 'audio'; data: string; mimeType: string; isInline?: boolean; }
@@ -50,7 +50,7 @@ export interface CodeReferenceBlock {
 /** Text the user selected in an assistant response and quoted in the prompt. */
 export interface QuoteBlock { type: 'quote'; quote: string; }
 /** A message the user added to the turn the agent was running: the blocks the composer sent. */
-export interface SteeringPromptBlock { type: 'steering_prompt'; blocks: RichContentBlock[]; }
+export interface SteeringPromptBlock { type: 'steering_prompt'; blocks: RichContentBlock[]; timestamp?: number; }
 
 export interface ToolCallEntry {
   toolCallId: string;
@@ -327,6 +327,7 @@ export interface ContentChunk {
   text?: string;
   answers?: ElicitationAnswer[];
   blocks?: RichContentBlock[];
+  timestamp?: number;
   quote?: string;
   data?: string;
   storedImage?: string;
@@ -360,6 +361,7 @@ export interface ReplayContentBlock {
   text?: string;
   answers?: ElicitationAnswer[];
   blocks?: RichContentBlock[];
+  timestamp?: number;
   quote?: string;
   data?: string;
   storedImage?: string;

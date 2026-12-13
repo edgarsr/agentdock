@@ -271,7 +271,7 @@ internal fun AcpBridge.installConversationQueries() {
                 // The output the agent sent before taking the message stays before it.
                 val adapterName = service.activeAdapterName(chatId).orEmpty()
                 if (adapterName.isNotEmpty()) service.awaitPendingSessionUpdates(adapterName)
-                val event = JsonObject(buildStoredContentChunk("assistant", "steering_prompt") + ("blocks" to JsonArray(parsed.rawBlocks)))
+                val event = JsonObject(buildStoredContentChunk("assistant", "steering_prompt", timestampMillis = System.currentTimeMillis()) +("blocks" to JsonArray(parsed.rawBlocks)))
                 withChatDelivery(chatId) {
                     recordStoredEvent(chatId, service.sessionId(chatId).orEmpty(), adapterName, event, isReplay = false)
                     dispatchContentChunkJson(JsonObject(event + ("chatId" to JsonPrimitive(chatId))).toString())

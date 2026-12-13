@@ -90,6 +90,7 @@ function replayAssistantChunks(prompt: ReplayPromptEntry, promptKey: string): Co
       answers: event.answers,
       // Like the prompt's images, a stored image comes without data.
       blocks: event.blocks?.map((block) => block.type === 'image' ? { ...block, data: block.data || '' } : block),
+      timestamp: event.timestamp,
       data: event.data,
       path: event.path,
       name: event.name,

@@ -132,7 +132,7 @@ internal fun buildElicitationAnswerEvent(request: ElicitationRequestPayload, con
     val text = answers.joinToString("\n\n") {
         "${it.getValue("question").jsonPrimitive.content}\n${it.getValue("answer").jsonPrimitive.content}"
     }.ifEmpty { request.message }
-    return JsonObject(buildStoredContentChunk("assistant", "elicitation_answer", text = text) + ("answers" to JsonArray(answers)))
+    return JsonObject(buildStoredContentChunk("assistant", "elicitation_answer", text = text, timestampMillis = System.currentTimeMillis()) +("answers" to JsonArray(answers)))
 }
 
 private val ElicitationPropertySchema.title: String?

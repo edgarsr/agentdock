@@ -93,7 +93,8 @@ export function ElicitationForm({ request }: { request: ElicitationRequest }) {
             {inline && renderField(last, fields.length - 1, true)}
             {showSend && <Button type="submit" variant="primary" className={buttonClassName}>{submitting ? 'Sending…' : 'Send'}</Button>}
           </> : undefined}>
-          {!heading && !fields.some(([, field]) => field.description) && <p>{request.message}</p>}
+          {request.message && request.message !== heading && !fields.some(([, field]) => field.description === request.message)
+            && <p>{request.message}</p>}
           {schema.description && schema.description !== heading && !fields.some(([, field]) => field.description === schema.description)
             && <p className="text-foreground-secondary">{schema.description}</p>}
           {(inline ? fields.slice(0, -1) : fields).map((entry, index) => renderField(entry, index))}

@@ -494,7 +494,8 @@ internal fun buildStoredContentChunk(
     type: String,
     text: String? = null,
     data: String? = null,
-    mimeType: String? = null
+    mimeType: String? = null,
+    timestampMillis: Long? = null
 ): JsonObject {
     return buildJsonObject {
         put("role", role)
@@ -502,6 +503,7 @@ internal fun buildStoredContentChunk(
         if (text != null) put("text", text)
         if (data != null) put("data", data)
         if (mimeType != null) put("mimeType", mimeType)
+        if (timestampMillis != null) put("timestamp", timestampMillis)
     }
 }
 

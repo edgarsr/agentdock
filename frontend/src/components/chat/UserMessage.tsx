@@ -108,7 +108,7 @@ const steeringPromptMessages = new WeakMap<SteeringPromptBlock, Message>();
 export function steeringPromptMessage(block: SteeringPromptBlock): Message {
   let message = steeringPromptMessages.get(block);
   if (!message) {
-    message = { id: '', role: 'user', content: plainTextFromBlocks(block.blocks), blocks: block.blocks };
+    message = { id: '', role: 'user', content: plainTextFromBlocks(block.blocks), blocks: block.blocks, timestamp: block.timestamp };
     steeringPromptMessages.set(block, message);
   }
   return message;
@@ -150,7 +150,6 @@ export const UserPromptBubble = memo(({ message, onImageClick, promptNumber, for
   const [isExpanded, setIsExpanded] = useState(false);
   const [isLargeContent, setIsLargeContent] = useState(false);
   const [contentHeight, setContentHeight] = useState<number | undefined>(undefined);
-  const [copied, setCopied] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
 
   // Measure before paint so a long prompt is already collapsed when the message list measures its height.
@@ -178,20 +177,6 @@ export const UserPromptBubble = memo(({ message, onImageClick, promptNumber, for
   useEffect(() => {
     if (forceExpanded) setIsExpanded(true);
   }, [forceExpanded]);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1400);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  const handleCopy = () => {
-    try {
-      setCopied(copyPrompt(message));
-    } catch {
-      setCopied(false);
-    }
-  };
 
   const { trailing } = splitBlocks(message);
   const { blocks, inline } = useMemo(() => messageLists(message), [message.content, message.blocks]);
@@ -269,7 +254,6 @@ export const UserPromptBubble = memo(({ message, onImageClick, promptNumber, for
     );
   };
 
-  const formattedTime = formatPromptTime(message.timestamp);
   const showCollapseToggle = isLargeContent;
 
   const toggleExpanded = () => {
@@ -320,27 +304,52 @@ export const UserPromptBubble = memo(({ message, onImageClick, promptNumber, for
         </div>
       </div>
 
-      {/* The text is dimmed through its colour, not opacity, so the copy button can brighten to full foreground on hover. */}
-      {/* The App root sets --user-message-details-opacity to 0 when the details are shown only on hover. */}
-      <div className="flex items-center pr-2 pt-2 pb-2.5 gap-2 text-xs
-        text-[color-mix(in_srgb,var(--ide-Label-foreground),transparent_20%)]
-        opacity-[var(--user-message-details-opacity,1)] transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-        {promptNumber !== undefined && <span>{`#${promptNumber}`}</span>}
-        {promptNumber !== undefined && formattedTime && <span aria-hidden="true">•</span>}
-        {formattedTime && <span>{formattedTime}</span>}
-        {(promptNumber !== undefined || formattedTime) && <span aria-hidden="true">•</span>}
-        <Tooltip variant="minimal" content={copied ? 'Copied' : 'Copy prompt'}>
-          <button
-            type="button" onClick={handleCopy}
-            aria-label={copied ? 'Prompt copied' : 'Copy prompt'}
-            className="inline-flex items-center rounded-[4px] hover:text-foreground focus:outline-none
-              focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ide-Button-default-focusColor)]
-              focus-visible:outline-offset-2 relative top-px"
-          >
-            {copied ? <Check size={12} /> : <Copy size={12} />}
-          </button>
-        </Tooltip>
-      </div>
+      <PromptDetails message={message} promptNumber={promptNumber} />
     </div>
   );
 });
+
+/** The row under a user bubble: the prompt number, the time and the copy button; the enclosing `group` reveals it on hover. */
+export function PromptDetails({ message, promptNumber }: { message: Message; promptNumber?: number }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopy = () => {
+    try {
+      setCopied(copyPrompt(message));
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const formattedTime = formatPromptTime(message.timestamp);
+
+  // The text is dimmed through its colour, not opacity, so the copy button can brighten to full foreground on hover.
+  // The App root sets --user-message-details-opacity to 0 when the details are shown only on hover.
+  return (
+    <div className="flex items-center pr-2 pt-2 pb-2.5 gap-2 text-xs
+      text-[color-mix(in_srgb,var(--ide-Label-foreground),transparent_20%)]
+      opacity-[var(--user-message-details-opacity,1)] transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      {promptNumber !== undefined && <span>{`#${promptNumber}`}</span>}
+      {promptNumber !== undefined && formattedTime && <span aria-hidden="true">•</span>}
+      {formattedTime && <span>{formattedTime}</span>}
+      {(promptNumber !== undefined || formattedTime) && <span aria-hidden="true">•</span>}
+      <Tooltip variant="minimal" content={copied ? 'Copied' : 'Copy prompt'}>
+        <button
+          type="button" onClick={handleCopy}
+          aria-label={copied ? 'Prompt copied' : 'Copy prompt'}
+          className="inline-flex items-center rounded-[4px] hover:text-foreground focus:outline-none
+            focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ide-Button-default-focusColor)]
+            focus-visible:outline-offset-2 relative top-px"
+        >
+          {copied ? <Check size={12} /> : <Copy size={12} />}
+        </button>
+      </Tooltip>
+    </div>
+  );
+}
