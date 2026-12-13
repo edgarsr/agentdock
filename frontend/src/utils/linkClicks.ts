@@ -16,6 +16,12 @@ export function installLinkClickHandler() {
     const rawHref = anchor.getAttribute('href')?.trim();
     if (!rawHref) return;
 
+    // Bookmark links handle their own click (drag-reorder suppression, IDE file opening, native browser behavior)
+    // and never replace the plugin page.
+    if (anchor.hasAttribute('data-bookmark-link') && anchor.target === '_blank' && /^(?:https?|file):\/\//i.test(rawHref)) {
+      return;
+    }
+
     event.preventDefault();
     event.stopPropagation();
 
@@ -69,6 +75,30 @@ export function parseLocalFileTarget(href: string): { path: string; line?: numbe
     path: rawPath,
     line: line !== undefined && Number.isFinite(line) && line >= 0 ? line : undefined,
   };
+}
+
+const encodeFilePath = (path: string) =>
+  path.split('/').map((part) => (part === '.' || part === '..' ? part : encodeURIComponent(part))).join('/');
+
+function toFileUrl(path: string): string | null {
+  if (/^[A-Za-z]:\//.test(path)) return `file:///${path.slice(0, 2)}/${encodeFilePath(path.slice(3))}`;
+  if (path.startsWith('//')) return path.length > 2 ? `file://${encodeFilePath(path.slice(2))}` : null;
+  return path.startsWith('/') ? `file:///${encodeFilePath(path.slice(1))}` : null;
+}
+
+/** Resolves a local file target (relative or absolute, optionally with `:line`) into a `file://` URL. */
+export function localFileHref(target: string, projectBasePath: string): string | null {
+  const raw = (parseLocalFileTarget(target)?.path ?? target.trim()).replace(/\\/g, '/');
+  if (!raw) return null;
+  try {
+    const direct = toFileUrl(raw);
+    if (direct) return new URL(direct).href;
+    const base = projectBasePath.trim().replace(/\\/g, '/');
+    const baseUrl = base ? toFileUrl(base.endsWith('/') ? base : `${base}/`) : null;
+    return baseUrl ? new URL(encodeFilePath(raw), baseUrl).href : null;
+  } catch {
+    return null;
+  }
 }
 
 function isLikelyLocalFilePath(path: string): boolean {

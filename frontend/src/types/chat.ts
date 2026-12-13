@@ -824,6 +824,8 @@ declare global {
     __settingsBridgeReady?: boolean;
     // The kind of page showing the UI, set by BridgeScripts.kt.
     __AGENT_DOCK_CLIENT?: 'jcef' | 'browser';
+    // Project root path pushed by AcpBridgeSetup.kt on ready, with an `agent-dock-project-base-path` event.
+    __PROJECT_BASE_PATH?: string;
     // Set with an `agent-dock-elsewhere` event when another page shows the UI.
     __agentDockElsewhere?: boolean;
     // Set with an `agent-dock-disconnected` event when a browser page loses the IDE.

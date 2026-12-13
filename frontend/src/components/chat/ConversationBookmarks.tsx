@@ -1,9 +1,9 @@
-import { memo, useState } from 'react';
+import { memo, useState, useSyncExternalStore } from 'react';
 import type { ClipboardEvent as ReactClipboardEvent } from 'react';
 import { Copy, EllipsisVertical, FileText, Globe, ImageOff, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { ConversationNotesController } from '../../hooks/useConversationNotes';
 import type { ConversationBookmark, Message } from '../../types/chat';
-import { parseLocalFileTarget } from '../../utils/linkClicks';
+import { localFileHref, parseLocalFileTarget } from '../../utils/linkClicks';
 import { openFile } from '../../utils/openFile';
 import { createBookmarkId, parsePromptTarget, promptBookmarkTitle } from '../../utils/promptBookmarks';
 import { storedImageUrl } from '../../utils/imageUrls';
@@ -23,15 +23,18 @@ interface BookmarkFormState {
 }
 
 const isWebUrl = (value: string) => /^https?:\/\//i.test(value.trim());
+const formRowClassName = 'grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2 section-medium:grid-cols-1 section-medium:gap-1';
+const BOOKMARK_ICONS = { url: Globe, prompt: MessageSquare, file: FileText, image: FileText } as const;
 
-function formatUrlLabel(url: string): string {
-  return url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') || url;
-}
+const subscribeProjectBasePath = (onChange: () => void) => {
+  window.addEventListener('agent-dock-project-base-path', onChange);
+  return () => window.removeEventListener('agent-dock-project-base-path', onChange);
+};
 
 function bookmarkLabel(bookmark: ConversationBookmark, prompts: Message[]): string {
   const title = bookmark.title.trim();
   if (title) return title;
-  if (bookmark.kind === 'url') return formatUrlLabel(bookmark.target);
+  if (bookmark.kind === 'url') return bookmark.target.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') || bookmark.target;
   if (bookmark.kind === 'prompt') {
     const promptNumber = parsePromptTarget(bookmark.target);
     return promptNumber !== null ? promptBookmarkTitle(promptNumber, prompts[promptNumber - 1]) : bookmark.target;
@@ -70,6 +73,7 @@ export function ConversationBookmarks({
   previewImage: string | null;
 }) {
   const [form, setForm] = useState<BookmarkFormState | null>(null);
+  const projectBasePath = useSyncExternalStore(subscribeProjectBasePath, () => window.__PROJECT_BASE_PATH ?? '');
   const linkBookmarks = notes.bookmarks.filter((item) => item.kind !== 'image');
   const imageBookmarks = notes.bookmarks.filter((item) => item.kind === 'image');
 
@@ -94,17 +98,16 @@ export function ConversationBookmarks({
   const submitForm = () => {
     if (!form || !trimmedTarget) return;
     const kind: ConversationBookmark['kind'] = webUrl ? 'url' : isPromptLink ? 'prompt' : 'file';
-    const data: Omit<ConversationBookmark, 'id'> = {
+    const item: ConversationBookmark = {
+      id: form.id ?? createBookmarkId(),
       kind,
       target: trimmedTarget,
       title: form.title.trim(),
       openIn: kind === 'file' ? form.openIn : undefined,
     };
-    if (form.id) {
-      notes.setBookmarks(notes.bookmarks.map((item) => (item.id === form.id ? { id: form.id, ...data } : item)));
-    } else {
-      notes.setBookmarks([...notes.bookmarks, { id: createBookmarkId(), ...data }]);
-    }
+    notes.setBookmarks(form.id
+      ? notes.bookmarks.map((b) => (b.id === form.id ? item : b))
+      : [...notes.bookmarks, item]);
     setForm(null);
   };
 
@@ -135,6 +138,46 @@ export function ConversationBookmarks({
       notes.setBookmarks((prev) => [...prev, ...added]);
     });
     if (closeDialog) setForm(null);
+  };
+
+  const renderBookmarkLink = (bookmark: ConversationBookmark) => {
+    const href = bookmark.kind === 'url'
+      ? (isWebUrl(bookmark.target) ? bookmark.target.trim() : null)
+      : bookmark.kind === 'file' ? localFileHref(bookmark.target, projectBasePath) : null;
+    const Icon = BOOKMARK_ICONS[bookmark.kind];
+    const content = (
+      <>
+        <Icon size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />
+        <span className="min-w-0 truncate">{bookmarkLabel(bookmark, prompts)}</span>
+      </>
+    );
+    if (!href) {
+      return (
+        <button type="button" onClick={() => { if (!shouldSuppressClick(bookmark.id)) openBookmark(bookmark, onOpenPrompt); }} className={rowButtonClassName}>
+          {content}
+        </button>
+      );
+    }
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        draggable={false}
+        data-bookmark-link
+        onClick={(event) => {
+          if (shouldSuppressClick(bookmark.id)) {
+            event.preventDefault();
+          } else if (bookmark.kind === 'file' || window.__AGENT_DOCK_CLIENT === 'jcef') {
+            event.preventDefault();
+            openBookmark(bookmark, onOpenPrompt);
+          }
+        }}
+        className={`${rowButtonClassName} text-foreground hover:no-underline`}
+      >
+        {content}
+      </a>
+    );
   };
 
   return (
@@ -178,26 +221,10 @@ export function ConversationBookmarks({
                   }}
                   className={`group ${sidebarRowClassName(false)} select-none`}
                 >
-                  {dropTarget?.id === bookmark.id && dropTarget.position === 'before' && (
-                    <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-primary" />
+                  {dropTarget?.id === bookmark.id && (
+                    <span aria-hidden="true" className={`pointer-events-none absolute inset-x-0 z-10 h-px bg-primary ${dropTarget.position === 'before' ? 'top-0' : 'bottom-0'}`} />
                   )}
-                  {dropTarget?.id === bookmark.id && dropTarget.position === 'after' && (
-                    <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-primary" />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!shouldSuppressClick(bookmark.id)) openBookmark(bookmark, onOpenPrompt);
-                    }}
-                    className={rowButtonClassName}
-                  >
-                    {bookmark.kind === 'url'
-                      ? <Globe size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />
-                      : bookmark.kind === 'prompt'
-                        ? <MessageSquare size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />
-                        : <FileText size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />}
-                    <span className="min-w-0 truncate">{bookmarkLabel(bookmark, prompts)}</span>
-                  </button>
+                  {renderBookmarkLink(bookmark)}
                   <PopupMenu
                     renderTrigger={(trigger) => (
                       <RowAction label="Bookmark actions" tooltip="More actions" menu={false} className="group-reveal:mr-1.5" trigger={trigger}>
@@ -285,7 +312,7 @@ export function ConversationBookmarks({
               }
             }}
           >
-            <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2 section-medium:grid-cols-1 section-medium:gap-1">
+            <div className={formRowClassName}>
               <span className="text-foreground-secondary">Link <span className="text-error" aria-hidden="true">*</span></span>
               <input
                 name="bookmark-target"
@@ -299,7 +326,7 @@ export function ConversationBookmarks({
               />
             </div>
 
-            <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2 section-medium:grid-cols-1 section-medium:gap-1">
+            <div className={formRowClassName}>
               <span className="text-foreground-secondary">Title</span>
               <input
                 name="bookmark-title"
@@ -310,17 +337,15 @@ export function ConversationBookmarks({
             </div>
 
             {isLocalFile && (
-              <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2 section-medium:grid-cols-1 section-medium:gap-1">
+              <div className={formRowClassName}>
                 <span className="text-foreground-secondary">Open with</span>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <Radio name="bookmark-open-in" checked={form.openIn === 'ide'} onCheckedChange={() => setForm({ ...form, openIn: 'ide' })} />
-                    <span>IDE</span>
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <Radio name="bookmark-open-in" checked={form.openIn === 'browser'} onCheckedChange={() => setForm({ ...form, openIn: 'browser' })} />
-                    <span>Browser</span>
-                  </label>
+                  {(['ide', 'browser'] as const).map((mode) => (
+                    <label key={mode} className="inline-flex cursor-pointer items-center gap-1.5">
+                      <Radio name="bookmark-open-in" checked={form.openIn === mode} onCheckedChange={() => setForm({ ...form, openIn: mode })} />
+                      <span>{mode === 'ide' ? 'IDE' : 'Browser'}</span>
+                    </label>
+                  ))}
                 </div>
               </div>
             )}

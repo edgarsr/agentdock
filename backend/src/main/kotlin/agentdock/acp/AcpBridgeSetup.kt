@@ -392,6 +392,10 @@ internal fun AcpBridge.installAdapterQueries() {
 
     host.register("ready") { theme ->
         ClientTheme.update(theme)
+        service.project.basePath?.takeIf { it.isNotBlank() }?.let { basePath ->
+            val literal = basePath.jsStringLiteral()
+            host.eval("window.__PROJECT_BASE_PATH=$literal;window.dispatchEvent(new CustomEvent('agent-dock-project-base-path',{detail:$literal}));")
+        }
         scope.launch(Dispatchers.IO) {
             startInitialAdapterRefresh()
             pushAllAvailableCommands()
