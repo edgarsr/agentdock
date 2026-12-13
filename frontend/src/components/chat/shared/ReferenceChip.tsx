@@ -141,7 +141,7 @@ interface ImageChipProps {
 export function ImageChip({ src, onClick, onRemove, atLineStart }: ImageChipProps) {
   return (
     <ReferenceChip
-      icon={src ? <img src={src} alt="" className="h-full w-full rounded-sm object-cover" /> : (
+      icon={src ? <img src={src} alt="" loading="lazy" className="h-full w-full rounded-sm object-cover" /> : (
         <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
           <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
