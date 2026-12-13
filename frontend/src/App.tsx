@@ -18,7 +18,7 @@ import { useAppShortcuts } from './hooks/useShortcuts';
 import { useSidebarLayout } from './hooks/useSidebarLayout';
 import { ACPBridge } from './utils/bridge';
 import { migrateLocalStorageSettings } from './utils/migrateLocalStorageSettings';
-import type { GlobalSettings } from './types/chat';
+import { conversationKeyOf, type GlobalSettings } from './types/chat';
 
 const SIDEBAR_ANIMATION_MS = 200;
 const WIDE_CONTENT_MIN_WIDTH_PX = 720;
@@ -163,6 +163,9 @@ function App() {
     defaultNewTabAgentId,
     handleNewTab,
     handleOpenHistory,
+    openConversation,
+    pendingPromptScroll,
+    clearPendingPromptScroll,
     openSection,
     openSettings,
     closeActiveSection,
@@ -269,6 +272,17 @@ function App() {
     }
   };
 
+  const detailsSidebarContext = useMemo(() => {
+    const conversationTitles = new Map<string, string>();
+    historyList.forEach((item) => conversationTitles.set(item.conversationId, item.title));
+    chats.forEach((chat) => conversationTitles.set(conversationKeyOf(chat), chat.title));
+    return {
+      element: detailsElement,
+      onOpenConversation: openConversation,
+      conversationTitles,
+    };
+  }, [detailsElement, chats, historyList, openConversation]);
+
   if (!settingsLoaded || !workspaceLoaded) return <StartupPlaceholder />;
 
   return (
@@ -335,7 +349,7 @@ function App() {
       <div className="flex min-h-0 min-w-0 flex-1">
         <div id="app-content" ref={appContentRef} data-wide={contentWide || undefined} className="flex-1 relative min-h-0 min-w-0">
           {/* Chat tabs stay mounted so their sessions and UI state are preserved. */}
-          <DetailsSidebarContext.Provider value={detailsElement}>
+          <DetailsSidebarContext.Provider value={detailsSidebarContext}>
           {tabs.map((tab) => {
             const isTabActive = tab.id === activeTabId;
 
@@ -347,6 +361,8 @@ function App() {
                 runnableAgents={runnableAgents}
                 promptNavigationHoverOnly={promptNavigationHoverOnly}
                 pendingHandoff={pendingHandoffsByTab[tab.id]}
+                pendingPromptScroll={pendingPromptScroll?.tabId === tab.id ? pendingPromptScroll : undefined}
+                onPromptScrollHandled={clearPendingPromptScroll}
                 onUserMessageSent={() => handleUserMessageSent(tab.id)}
                 onAssistantActivity={() => handleAssistantActivity(tab.id)}
                 onCanMarkReadChange={(canMarkRead) => handleCanMarkReadChange(tab.id, canMarkRead)}

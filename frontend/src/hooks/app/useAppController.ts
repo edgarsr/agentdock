@@ -9,6 +9,7 @@ import {
   isAgentRunnable,
 } from '../../types/chat';
 import { ACPBridge } from '../../utils/bridge';
+import { browserBasePath, ChatLinkTarget, chatUrl, readCurrentChatLocation } from '../../utils/chatLinks';
 import { uiWorkspace } from '../../utils/uiWorkspace';
 import { useAvailableAgents } from '../useAvailableAgents';
 import { useHistoryConversationIndex } from '../useHistoryConversationIndex';
@@ -91,11 +92,18 @@ export function useAppController() {
   const [pendingHandoffsByTab, setPendingHandoffsByTab] = useState<Record<string, PendingHandoffContext>>({});
   const pendingConversationContinuationsRef = useRef<Record<string, PendingConversationContinuation>>({});
   const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
+  const [pendingPromptScroll, setPendingPromptScroll] = useState<{ tabId: string; promptNumber: number; key: number } | null>(null);
+  const promptScrollKeyRef = useRef(0);
+  const pendingUrlTargetRef = useRef<ChatLinkTarget | null>(readCurrentChatLocation());
+  const [pendingUrlResolved, setPendingUrlResolved] = useState(() => pendingUrlTargetRef.current === null);
+  const hasSyncedUrlRef = useRef(false);
 
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
+  const historyLoadedRef = useRef(historyLoaded);
+  historyLoadedRef.current = historyLoaded;
   const tabSessionStateRef = useRef(tabSessionState);
   tabSessionStateRef.current = tabSessionState;
 
@@ -544,15 +552,12 @@ export function useAppController() {
   }, [requestCloseTabs, tabs]);
 
   /** Opens a history conversation; a closed pinned chat opens in its place in the list. */
-  const handleOpenHistory = useCallback((item: HistorySessionMeta) => {
+  const handleOpenHistory = useCallback((item: HistorySessionMeta): string => {
     const conversationKey = item.conversationId;
-    const existing = chatsRef.current.find((tab) => {
-      if (tab.conversationId === conversationKey) return true;
-      return tab.historySession?.conversationId === conversationKey;
-    });
+    const existing = chatsRef.current.find((tab) => conversationKeyOf(tab) === conversationKey);
     if (existing && !existing.closed) {
       activateChat(existing.id);
-      return;
+      return existing.id;
     }
 
     const historyTab = historyChat(item);
@@ -561,7 +566,88 @@ export function useAppController() {
       : [...prev, historyTab]));
     initTabUi(historyTab.id);
     activateChat(historyTab.id);
+    return historyTab.id;
   }, [activateChat, initTabUi]);
+
+  const clearPendingPromptScroll = useCallback((key: number) => {
+    setPendingPromptScroll((current) => (current?.key === key ? null : current));
+  }, []);
+
+  /** Activates or opens a conversation by ID and optionally scrolls to `#promptNumber`. */
+  const openConversation = useCallback((conversationId: string, promptNumber?: number, fromPopState = false): boolean => {
+    const existing = chatsRef.current.find((tab) => !tab.closed && conversationKeyOf(tab) === conversationId);
+    let targetTabId = existing?.id;
+    if (targetTabId) {
+      activateChat(targetTabId);
+      markTabReadIfAllowed(targetTabId);
+    } else {
+      const item = historyConversationIndex.get(conversationId);
+      if (!item) return false;
+      targetTabId = handleOpenHistory(item);
+    }
+    if (promptNumber) {
+      setPendingPromptScroll({ tabId: targetTabId, promptNumber, key: ++promptScrollKeyRef.current });
+    }
+    const basePath = browserBasePath();
+    if (!fromPopState && basePath) {
+      const nextUrl = chatUrl(conversationId, basePath, promptNumber);
+      if (`${window.location.pathname}${window.location.hash}` !== nextUrl) {
+        if (window.location.pathname === chatUrl(conversationId, basePath)) {
+          window.history.replaceState(null, '', nextUrl);
+        } else {
+          window.history.pushState(null, '', nextUrl);
+        }
+        hasSyncedUrlRef.current = true;
+      }
+    }
+    return true;
+  }, [activateChat, handleOpenHistory, historyConversationIndex, markTabReadIfAllowed]);
+
+  // Opens the `/<project>/chat/<id>#<prompt>` target present in the browser address once workspace/history are ready.
+  useEffect(() => {
+    const target = pendingUrlTargetRef.current;
+    if (!target || !workspaceLoaded) return;
+    if (openConversation(target.conversationId, target.promptNumber, true)) {
+      pendingUrlTargetRef.current = null;
+      setPendingUrlResolved(true);
+    } else if (historyLoaded) {
+      pendingUrlTargetRef.current = null;
+      setPendingUrlResolved(true);
+    }
+  }, [workspaceLoaded, historyLoaded, openConversation]);
+
+  // Mirrors the active chat in the browser URL; `replaceState` on initial sync avoids a stray Back entry.
+  useEffect(() => {
+    const basePath = browserBasePath();
+    if (!basePath || !workspaceLoaded || !pendingUrlResolved) return;
+    const activeTab = tabs.find((tab) => tab.id === activeTabId);
+    const targetPath = activeTab ? chatUrl(conversationKeyOf(activeTab), basePath) : basePath;
+    if (window.location.pathname === targetPath) {
+      hasSyncedUrlRef.current = true;
+      return;
+    }
+    if (hasSyncedUrlRef.current) window.history.pushState(null, '', targetPath);
+    else window.history.replaceState(null, '', targetPath);
+    hasSyncedUrlRef.current = true;
+  }, [activeTabId, tabs, workspaceLoaded, pendingUrlResolved]);
+
+  // Browser Back/Forward and manual `#N` edits switch to the conversation or prompt in the address bar.
+  useEffect(() => {
+    if (!browserBasePath()) return;
+    const onPopState = () => {
+      const target = readCurrentChatLocation();
+      if (!target) {
+        activateChat('');
+        return;
+      }
+      if (!openConversation(target.conversationId, target.promptNumber, true) && !historyLoadedRef.current) {
+        pendingUrlTargetRef.current = target;
+        setPendingUrlResolved(false);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [activateChat, openConversation]);
 
   const handleSelectTab = useCallback((id: string) => {
     const chat = chatsRef.current.find((item) => item.id === id);
@@ -609,6 +695,9 @@ export function useAppController() {
     defaultNewTabAgentId,
     handleNewTab,
     handleOpenHistory,
+    openConversation,
+    pendingPromptScroll,
+    clearPendingPromptScroll,
     openSection,
     openSettings,
     closeActiveSection,

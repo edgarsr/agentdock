@@ -69,6 +69,8 @@ let latestProjectBookmarks: ConversationBookmark[] = [];
 let projectBookmarksLoaded = false;
 let projectBookmarksSavedLocally = false;
 let projectBookmarksLoadQueued = false;
+let latestBrowserAddress = '';
+let browserAddressReadQueued = false;
 const availableCommandsByAdapter = new Map<string, AvailableCommand[]>();
 const EMPTY_AVAILABLE_COMMANDS: AvailableCommand[] = [];
 const pendingRpcMethodsById = new Map<string | number, string>();
@@ -301,6 +303,10 @@ export const ACPBridge = {
       projectBookmarksLoaded = true;
       window.dispatchEvent(new CustomEvent(EVENT_NAMES.PROJECT_BOOKMARKS, { detail: { bookmarks: latestProjectBookmarks } }));
     };
+
+    window.addEventListener('agent-dock-browser-address', (event: Event) => {
+      latestBrowserAddress = String((event as CustomEvent).detail || '');
+    });
 
     window.__onUndoResult = (chatId, result) => {
       window.dispatchEvent(new CustomEvent(EVENT_NAMES.UNDO_RESULT, { detail: { chatId, result } }));
@@ -600,6 +606,25 @@ export const ACPBridge = {
 
   onProjectBookmarks: (callback: (e: CustomEvent<ProjectBookmarksEvent>) => void) =>
     onBridgeEvent(EVENT_NAMES.PROJECT_BOOKMARKS, callback),
+
+  getBrowserAddress: () => latestBrowserAddress,
+
+  readBrowserAddress: () => {
+    if (typeof window.__readBrowserAddress === 'function') {
+      window.__readBrowserAddress();
+    } else if (!browserAddressReadQueued) {
+      browserAddressReadQueued = true;
+      window.addEventListener('settings-bridge-ready', () => {
+        browserAddressReadQueued = false;
+        window.__readBrowserAddress?.();
+      }, { once: true });
+    }
+  },
+
+  onBrowserAddress: (callback: () => void) => {
+    window.addEventListener('agent-dock-browser-address', callback);
+    return () => window.removeEventListener('agent-dock-browser-address', callback);
+  },
 
   updateSessionMetadata: (payload: SessionMetadataUpdatePayload) => {
     window.__updateSessionMetadata?.(payload);

@@ -7,6 +7,8 @@ interface AppTabContentProps {
   runnableAgents: AgentOption[];
   promptNavigationHoverOnly: boolean;
   pendingHandoff?: PendingHandoffContext;
+  pendingPromptScroll?: { promptNumber: number; key: number };
+  onPromptScrollHandled?: (key: number) => void;
   onUserMessageSent: () => void;
   onAssistantActivity: () => void;
   onCanMarkReadChange: (canMarkRead: boolean) => void;
@@ -25,6 +27,8 @@ export function AppTabContent({
   runnableAgents,
   promptNavigationHoverOnly,
   pendingHandoff,
+  pendingPromptScroll,
+  onPromptScrollHandled,
   onUserMessageSent,
   onAssistantActivity,
   onCanMarkReadChange,
@@ -51,6 +55,8 @@ export function AppTabContent({
         restored={tab.restored}
         availableAgents={runnableAgents}
         promptNavigationHoverOnly={promptNavigationHoverOnly}
+        pendingPromptScroll={pendingPromptScroll}
+        onPromptScrollHandled={onPromptScrollHandled}
         isActive={isActive}
         onUserMessageSent={onUserMessageSent}
         onAssistantActivity={onAssistantActivity}

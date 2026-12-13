@@ -282,7 +282,7 @@ export interface HistorySearchResultPayload {
 
 export interface ConversationBookmark {
   id: string;
-  kind: 'url' | 'file' | 'prompt' | 'image';
+  kind: 'url' | 'file' | 'chat' | 'image';
   title: string;
   target: string;
   openIn?: 'ide' | 'browser';

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Check, Copy, Palette } from 'lucide-react';
 import {
   AgentOption,
@@ -142,7 +142,7 @@ export function SettingsView({ section }: { section: SettingsSectionType }) {
   );
   const [sidebarEnabled, setSidebarEnabled] = useSidebarLayout();
   const [installedAgents, setInstalledAgents] = useState<AgentOption[]>([]);
-  const [browserAddress, setBrowserAddress] = useState('');
+  const browserAddress = useSyncExternalStore(ACPBridge.onBrowserAddress, ACPBridge.getBrowserAddress);
   const [addressCopied, setAddressCopied] = useState(false);
   // Why the last key pressed in a shortcut field was not taken.
   const [shortcutError, setShortcutError] = useState<{ action: ShortcutAction; message: string } | null>(null);
@@ -186,11 +186,7 @@ export function SettingsView({ section }: { section: SettingsSectionType }) {
   }, [section]);
 
   useEffect(() => {
-    if (section !== 'general') return;
-    const onAddress = (event: Event) => setBrowserAddress(String((event as CustomEvent).detail));
-    window.addEventListener('agent-dock-browser-address', onAddress);
-    window.__readBrowserAddress?.();
-    return () => window.removeEventListener('agent-dock-browser-address', onAddress);
+    if (section === 'general') ACPBridge.readBrowserAddress();
   }, [section]);
 
   useEffect(() => {

@@ -255,7 +255,8 @@ internal class BookmarksMcpServer : Disposable {
         if (target.isEmpty()) return ToolResult("'target' is required and cannot be blank.", isError = true)
         val title = args["title"].stringOrNull()?.trim().orEmpty()
         val openIn = parseOpenIn(args["openIn"]) ?: return ToolResult("'openIn' must be 'ide' or 'browser'.", isError = true)
-        val created = buildBookmarkJson(UUID.randomUUID().toString(), classifyTarget(target), title, target, openIn)
+        val (kind, normalizedTarget) = resolveBookmarkTarget(binding.conversationId, target)
+        val created = buildBookmarkJson(UUID.randomUUID().toString(), kind, title, normalizedTarget, openIn)
         return mutateBookmarks(binding, "Could not save bookmark for this conversation.") { existing ->
             (existing + created) to ToolResult(created.toString())
         }
@@ -315,7 +316,8 @@ internal class BookmarksMcpServer : Disposable {
             val target = newTarget ?: current["target"].stringOrNull().orEmpty()
             val title = newTitle ?: current["title"].stringOrNull().orEmpty()
             val openIn = newOpenIn ?: current["openIn"].stringOrNull()
-            val updatedItem = buildBookmarkJson(id, classifyTarget(target), title, target, openIn)
+            val (kind, normalizedTarget) = resolveBookmarkTarget(binding.conversationId, target)
+            val updatedItem = buildBookmarkJson(id, kind, title, normalizedTarget, openIn)
             val next = existing.toMutableList().apply { set(index, updatedItem) }
             next to ToolResult(updatedItem.toString())
         }
@@ -347,10 +349,11 @@ internal class BookmarksMcpServer : Disposable {
         }
     }
 
-    private fun classifyTarget(target: String): String = when {
-        WEB_URL_REGEX.containsMatchIn(target) -> "url"
-        PROMPT_TARGET_REGEX.matches(target) -> "prompt"
-        else -> "file"
+    private fun resolveBookmarkTarget(conversationId: String, target: String): Pair<String, String> = when {
+        WEB_URL_REGEX.containsMatchIn(target) -> "url" to target
+        PROMPT_TARGET_REGEX.matches(target) -> "chat" to "chat:$conversationId$target"
+        CHAT_TARGET_REGEX.matches(target) -> "chat" to target
+        else -> "file" to target
     }
 
     private fun buildBookmarkJson(id: String, kind: String, title: String, target: String, openIn: String?): JsonObject =
@@ -414,6 +417,7 @@ internal class BookmarksMcpServer : Disposable {
         private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
         private val WEB_URL_REGEX = Regex("^https?://", RegexOption.IGNORE_CASE)
         private val PROMPT_TARGET_REGEX = Regex("^#[1-9]\\d*$")
+        private val CHAT_TARGET_REGEX = Regex("^chat:[^#\\s]+(?:#[1-9]\\d*)?$", RegexOption.IGNORE_CASE)
         private val random = SecureRandom()
 
         // Single-line, double-quote-free Node.js stdio-to-HTTP bridge using built-in `http` (bypasses proxy env vars).
@@ -436,16 +440,16 @@ internal class BookmarksMcpServer : Disposable {
             [
               {
                 "name": "list_bookmarks",
-                "description": "List all bookmarks visible in the current conversation: project-wide bookmarks (marked with global: true, read-only here) and conversation bookmarks (URLs, files, prompt references like #3, and image bookmark metadata).",
+                "description": "List all bookmarks visible in the current conversation: project-wide bookmarks (marked with global: true, read-only here) and conversation bookmarks (URLs, files, chat/prompt links like chat:<conversationId>#3, and image bookmark metadata).",
                 "inputSchema": { "type": "object", "properties": {} }
               },
               {
                 "name": "add_bookmark",
-                "description": "Add a bookmark to the current conversation when requested by the user. Supports web URLs (http/https), project or local file paths (optionally with :line), and prompt references (#<1-based prompt number>).",
+                "description": "Add a bookmark to the current conversation when requested by the user. Supports web URLs (http/https), project or local file paths (optionally with :line), prompt references (#<1-based prompt number>), and chat links (chat:<conversationId> or chat:<conversationId>#<N>).",
                 "inputSchema": {
                   "type": "object",
                   "properties": {
-                    "target": { "type": "string", "description": "Web URL (https://...), file path (optionally ending in :line), or prompt reference (#3)." },
+                    "target": { "type": "string", "description": "Web URL (https://...), file path (optionally ending in :line), prompt reference (#3), or chat link (chat:<conversationId> or chat:<conversationId>#3)." },
                     "title": { "type": "string", "description": "Optional custom label. Leave empty to use the default formatted label." },
                     "openIn": { "type": "string", "enum": ["ide", "browser"], "description": "For file bookmarks only: open in the IDE (default) or in a web browser." }
                   },
@@ -471,7 +475,7 @@ internal class BookmarksMcpServer : Disposable {
                   "type": "object",
                   "properties": {
                     "id": { "type": "string", "description": "Bookmark id returned by list_bookmarks or add_bookmark." },
-                    "target": { "type": "string", "description": "New URL, file path, or prompt reference (#N)." },
+                    "target": { "type": "string", "description": "New URL, file path, prompt reference (#N), or chat link (chat:<conversationId> or chat:<conversationId>#N)." },
                     "title": { "type": "string", "description": "New custom label, or empty string to use the default label." },
                     "openIn": { "type": "string", "enum": ["ide", "browser"], "description": "For file bookmarks only: 'ide' or 'browser'." }
                   },

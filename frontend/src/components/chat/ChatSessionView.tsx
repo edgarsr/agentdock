@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChatSession, UseChatSessionOptions } from '../../hooks/useChatSession';
 import { useFileChanges } from '../../hooks/useFileChanges';
+import { useProjectBookmarks } from '../../hooks/useProjectBookmarks';
 import { isShortcut, useKeyDown } from '../../hooks/useShortcuts';
 import { FileChangeSummary, Message, UndoFileResultPayload } from '../../types/chat';
 import { acquireJcefLivePromptRepaint } from '../../utils/jcefHostRepaint';
-import { createBookmarkId, parsePromptTarget } from '../../utils/promptBookmarks';
+import { formatChatTarget, promptNumberInConversation } from '../../utils/chatLinks';
+import { createBookmarkId } from '../../utils/promptBookmarks';
 import {
   buildConversationHandoffFromTranscriptFile,
   buildConversationHandoffSaveFailureContext,
@@ -30,6 +32,8 @@ import { useChatSessionNotifications } from './session/useChatSessionNotificatio
 interface ChatSessionProps extends UseChatSessionOptions {
   isActive?: boolean;
   promptNavigationHoverOnly: boolean;
+  pendingPromptScroll?: { promptNumber: number; key: number };
+  onPromptScrollHandled?: (key: number) => void;
   onAssistantActivity?: () => void;
   onCanMarkReadChange?: (canMarkRead: boolean) => void;
   onPermissionRequestChange?: (hasPendingPermission: boolean) => void;
@@ -113,6 +117,8 @@ export default function ChatSessionView({
   restored,
   isActive = false,
   promptNavigationHoverOnly,
+  pendingPromptScroll,
+  onPromptScrollHandled,
   onUserMessageSent,
   onAssistantActivity,
   onCanMarkReadChange,
@@ -306,18 +312,38 @@ export default function ChatSessionView({
     return next;
   }, [messages]);
 
+  useEffect(() => {
+    if (!pendingPromptScroll || !isActive || isHistoryReplaying) return;
+    if (prompts.length >= pendingPromptScroll.promptNumber) {
+      scrollToPromptRef.current?.(pendingPromptScroll.promptNumber);
+    }
+    onPromptScrollHandled?.(pendingPromptScroll.key);
+  }, [pendingPromptScroll, isActive, isHistoryReplaying, prompts.length, onPromptScrollHandled]);
+
+  const projectBookmarks = useProjectBookmarks();
   const bookmarkedPromptNumbers = useMemo(
-    () => new Set(notes.bookmarks.map((item) => parsePromptTarget(item.target)).filter((n): n is number => n !== null)),
-    [notes.bookmarks],
+    () => new Set(
+      [...projectBookmarks, ...notes.bookmarks]
+        .map((item) => promptNumberInConversation(item.target, conversationId))
+        .filter((n): n is number => n !== null),
+    ),
+    [projectBookmarks, notes.bookmarks, conversationId],
   );
 
   const handleTogglePromptBookmark = useCallback((promptNumber: number) => {
-    notes.setBookmarks((prev) => (
-      prev.some((item) => parsePromptTarget(item.target) === promptNumber)
-        ? prev.filter((item) => parsePromptTarget(item.target) !== promptNumber)
-        : [...prev, { id: createBookmarkId(), kind: 'prompt', target: `#${promptNumber}`, title: '' }]
-    ));
-  }, [notes.setBookmarks]);
+    const matchesPrompt = (item: { target: string }) => promptNumberInConversation(item.target, conversationId) === promptNumber;
+    const inLocal = notes.bookmarks.some(matchesPrompt);
+    const inProject = projectBookmarks.some(matchesPrompt);
+    if (inLocal || inProject) {
+      if (inLocal) notes.setBookmarks((prev) => prev.filter((item) => !matchesPrompt(item)));
+      if (inProject) ACPBridge.saveProjectBookmarks(projectBookmarks.filter((item) => !matchesPrompt(item)));
+      return;
+    }
+    notes.setBookmarks((prev) => [
+      ...prev,
+      { id: createBookmarkId(), kind: 'chat', target: formatChatTarget(conversationId, promptNumber), title: '' },
+    ]);
+  }, [conversationId, notes.bookmarks, notes.setBookmarks, projectBookmarks]);
 
   const messagesRef = useRef(messages);
   messagesRef.current = messages;

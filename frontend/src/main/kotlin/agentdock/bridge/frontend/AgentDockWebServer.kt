@@ -153,7 +153,8 @@ internal class AgentDockWebServer : Disposable {
         val path = exchange.requestURI.path
         val fileMatch = FILE_PATH.matchEntire(path)
         val imageMatch = if (fileMatch == null) IMAGE_PATH.matchEntire(path) else null
-        val match = if (fileMatch == null && imageMatch == null) PAGE_PATH.matchEntire(path) else null
+        val chatMatch = if (fileMatch == null && imageMatch == null) CHAT_PATH.matchEntire(path) else null
+        val match = if (fileMatch == null && imageMatch == null && chatMatch == null) PAGE_PATH.matchEntire(path) else null
         // Previewed project files run on 127.0.0.1 so their scripts have a different origin from Agent Dock on localhost.
         val host = exchange.requestHeaders.getFirst("Host")?.substringBefore(':')?.lowercase()
         if ((fileMatch != null) != (host == FILE_HOST)) return respond(exchange, 403)
@@ -162,7 +163,7 @@ internal class AgentDockWebServer : Disposable {
         // Another web page could otherwise take the UI over unseen in a frame.
         exchange.responseHeaders.set("Content-Security-Policy", if (fileMatch != null) "frame-ancestors 'self'" else "frame-ancestors 'none'")
         val query = parseQueryParams(exchange.requestURI.rawQuery)
-        val isPage = path == "/" || match?.groupValues?.get(2) == "" || fileMatch != null
+        val isPage = path == "/" || chatMatch != null || match?.groupValues?.get(2) == "" || fileMatch != null
         // Other web pages may link to the pages but not send the requests that control the UI.
         val site = exchange.requestHeaders.getFirst("Sec-Fetch-Site")
         if (!isPage && (site == "cross-site" || site == "same-site")) return respond(exchange, 403)
@@ -202,7 +203,9 @@ internal class AgentDockWebServer : Disposable {
             if (kind == "stored") exchange.responseHeaders.set("Cache-Control", IMMUTABLE_IMAGE_CACHE)
             return respondBytes(exchange, 200, image.bytes, image.contentType)
         }
-        val (name, action) = match?.destructured ?: return respond(exchange, 404)
+        val (name, action) = chatMatch?.let { it.groupValues[1] to "" }
+            ?: match?.let { it.groupValues[1] to it.groupValues[2] }
+            ?: return respond(exchange, 404)
         val project = findProject(name) ?: return respond(exchange, 404)
         if (action.isEmpty()) return respond(exchange, 200, page(project), HTML)
 
@@ -236,8 +239,9 @@ internal class AgentDockWebServer : Disposable {
 
     /** Titled with the project's name. The inlined script contains `</body>` too, so the bridge goes before the last one. */
     private fun page(project: Project): String {
+        val base = """<base href="${StringUtil.escapeXmlEntities(pagePath(project))}">"""
         val html = AssetLoader.loadAndInlineAssets(javaClass)
-            .replaceFirst("<title>Agent Dock</title>", "<title>${StringUtil.escapeXmlEntities(project.name)}</title>")
+            .replaceFirst("<title>Agent Dock</title>", "$base<title>${StringUtil.escapeXmlEntities(project.name)}</title>")
         val end = html.lastIndexOf("</body>")
         // Register unloading before deferred module scripts so their pagehide handlers send with keepalive.
         val bridge = "<script>window.__agentDockUnloading=false;" +
@@ -340,6 +344,7 @@ internal class AgentDockWebServer : Disposable {
         private const val FILE_HOST = "127.0.0.1"
         private val FILE_PATH = Regex("/([^/]+)/file/(.+)")
         private val IMAGE_PATH = Regex("/([^/]+)/images/(stored|local)/(.+)")
+        private val CHAT_PATH = Regex("/([^/]+)/chat/([^/]+)/?")
         private val PAGE_PATH = Regex("/(.+)/(\\w*)")
 
         fun getInstance(): AgentDockWebServer = ApplicationManager.getApplication().getService(AgentDockWebServer::class.java)

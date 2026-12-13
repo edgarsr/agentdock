@@ -2,8 +2,10 @@ import { memo, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ClipboardEvent as ReactClipboardEvent } from 'react';
 import { Copy, EllipsisVertical, FileText, Globe, ImageOff, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { ConversationNotesController } from '../../hooks/useConversationNotes';
+import { useProjectBookmarks } from '../../hooks/useProjectBookmarks';
 import type { ConversationBookmark, Message } from '../../types/chat';
 import { ACPBridge } from '../../utils/bridge';
+import { browserBasePath, browserBaseUrlFrom, chatUrl, formatChatTarget, parseChatLinkTarget } from '../../utils/chatLinks';
 import { localFileHref, parseLocalFileTarget } from '../../utils/linkClicks';
 import { openFile } from '../../utils/openFile';
 import { createBookmarkId, parsePromptTarget, promptBookmarkTitle } from '../../utils/promptBookmarks';
@@ -28,20 +30,30 @@ interface BookmarkFormState {
 const EMPTY_FORM: BookmarkFormState = { id: null, target: '', title: '', openIn: 'ide', global: false };
 const isWebUrl = (value: string) => /^https?:\/\//i.test(value.trim());
 const formRowClassName = 'grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2 section-medium:grid-cols-1 section-medium:gap-1';
-const BOOKMARK_ICONS = { url: Globe, prompt: MessageSquare, file: FileText, image: FileText } as const;
+const BOOKMARK_ICONS = { url: Globe, chat: MessageSquare, file: FileText, image: FileText } as const;
 
 const subscribeProjectBasePath = (onChange: () => void) => {
   window.addEventListener('agent-dock-project-base-path', onChange);
   return () => window.removeEventListener('agent-dock-project-base-path', onChange);
 };
 
-function bookmarkLabel(bookmark: ConversationBookmark, prompts: Message[]): string {
+function bookmarkLabel(
+  bookmark: ConversationBookmark,
+  conversationId: string,
+  prompts: Message[],
+  conversationTitles: ReadonlyMap<string, string>,
+): string {
   const title = bookmark.title.trim();
   if (title) return title;
   if (bookmark.kind === 'url') return bookmark.target.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') || bookmark.target;
-  if (bookmark.kind === 'prompt') {
-    const promptNumber = parsePromptTarget(bookmark.target);
-    return promptNumber !== null ? promptBookmarkTitle(promptNumber, prompts[promptNumber - 1]) : bookmark.target;
+  if (bookmark.kind === 'chat') {
+    const chat = parseChatLinkTarget(bookmark.target);
+    if (!chat) return bookmark.target;
+    if (chat.conversationId === conversationId && chat.promptNumber !== undefined) {
+      return promptBookmarkTitle(chat.promptNumber, prompts[chat.promptNumber - 1]);
+    }
+    const name = conversationTitles.get(chat.conversationId)?.trim() || chat.conversationId;
+    return chat.promptNumber !== undefined ? `${name} · #${chat.promptNumber}` : name;
   }
   const parsed = parseLocalFileTarget(bookmark.target);
   const raw = (parsed?.path ?? bookmark.target.trim()).replace(/[\\/]+$/, '');
@@ -49,39 +61,55 @@ function bookmarkLabel(bookmark: ConversationBookmark, prompts: Message[]): stri
   return parsed?.line !== undefined ? `${name}:${parsed.line + 1}` : name;
 }
 
-function openBookmark(bookmark: ConversationBookmark, onOpenPrompt: (promptNumber: number) => void) {
-  if (bookmark.kind === 'url') return void window.__openUrl?.(bookmark.target);
-  if (bookmark.kind === 'prompt') {
-    const promptNumber = parsePromptTarget(bookmark.target);
-    if (promptNumber !== null) onOpenPrompt(promptNumber);
-    return;
-  }
-  const parsed = parseLocalFileTarget(bookmark.target);
-  openFile(parsed?.path ?? bookmark.target, parsed?.line, bookmark.openIn === 'browser');
-}
-
 export function ConversationBookmarks({
+  conversationId,
   notes,
   prompts,
-  onOpenPrompt,
+  onOpenConversation,
+  conversationTitles,
   onOpenImage,
   previewImage,
 }: {
+  conversationId: string;
   notes: ConversationNotesController;
   prompts: Message[];
-  onOpenPrompt: (promptNumber: number) => void;
+  onOpenConversation: (conversationId: string, promptNumber?: number) => void;
+  conversationTitles: ReadonlyMap<string, string>;
   onOpenImage: (src: string) => void;
   previewImage: string | null;
 }) {
   const [form, setForm] = useState<BookmarkFormState | null>(null);
   const projectBasePath = useSyncExternalStore(subscribeProjectBasePath, () => window.__PROJECT_BASE_PATH ?? '');
-  const projectBookmarks = useSyncExternalStore(ACPBridge.onProjectBookmarks, ACPBridge.getProjectBookmarks);
-  useEffect(() => { ACPBridge.loadProjectBookmarks(); }, []);
+  const rawBrowserAddress = useSyncExternalStore(ACPBridge.onBrowserAddress, ACPBridge.getBrowserAddress);
+  useEffect(() => { if (!browserBasePath()) ACPBridge.readBrowserAddress(); }, []);
+  const browserBaseUrl = browserBaseUrlFrom(rawBrowserAddress);
+  const projectBookmarks = useProjectBookmarks();
 
-  const linkBookmarks = notes.bookmarks.filter((item) => item.kind !== 'image');
+  const resolveChatLink = (value: string) =>
+    parseChatLinkTarget(value, { baseUrl: browserBaseUrl, hasConversation: (id) => conversationTitles.has(id) });
+
+  const bookmarkHref = (bookmark: ConversationBookmark): string | null => {
+    if (bookmark.kind === 'url') return isWebUrl(bookmark.target) ? bookmark.target.trim() : null;
+    if (bookmark.kind === 'file') return localFileHref(bookmark.target, projectBasePath);
+    if (bookmark.kind === 'chat') {
+      const chat = parseChatLinkTarget(bookmark.target);
+      return chat && browserBaseUrl ? chatUrl(chat.conversationId, browserBaseUrl, chat.promptNumber) : null;
+    }
+    return null;
+  };
+
+  const openBookmark = (bookmark: ConversationBookmark) => {
+    const chat = bookmark.kind === 'chat' || bookmark.kind === 'url' ? resolveChatLink(bookmark.target) : null;
+    if (chat) return void onOpenConversation(chat.conversationId, chat.promptNumber);
+    if (bookmark.kind === 'url') return void window.__openUrl?.(bookmark.target);
+    const parsed = parseLocalFileTarget(bookmark.target);
+    openFile(parsed?.path ?? bookmark.target, parsed?.line, bookmark.openIn === 'browser');
+  };
+
+  const linkBookmarks = notes.bookmarks.filter((item) => item.kind in BOOKMARK_ICONS && item.kind !== 'image');
   const imageBookmarks = notes.bookmarks.filter((item) => item.kind === 'image');
-  const hasAnyBookmarks = projectBookmarks.length > 0 || notes.bookmarks.length > 0;
   const hasLinkBookmarks = projectBookmarks.length > 0 || linkBookmarks.length > 0;
+  const hasAnyBookmarks = hasLinkBookmarks || imageBookmarks.length > 0;
 
   const setScopeBookmarks = (isGlobal: boolean, update: (list: ConversationBookmark[]) => ConversationBookmark[]) =>
     isGlobal ? ACPBridge.saveProjectBookmarks(update(projectBookmarks)) : notes.setBookmarks(update);
@@ -102,19 +130,21 @@ export function ConversationBookmarks({
   const localDrag = useTabReordering('vertical', reorder(false));
 
   const trimmedTarget = form?.target.trim() ?? '';
-  const webUrl = isWebUrl(trimmedTarget);
-  const isPromptLink = !webUrl && parsePromptTarget(trimmedTarget) !== null;
-  const isLocalFile = !webUrl && !isPromptLink && parseLocalFileTarget(trimmedTarget) !== null;
+  const chatLink = resolveChatLink(trimmedTarget);
+  const webUrl = !chatLink && isWebUrl(trimmedTarget);
+  const localPromptNumber = !chatLink && !webUrl ? parsePromptTarget(trimmedTarget) : null;
+  const isLocalFile = !chatLink && !webUrl && localPromptNumber === null && parseLocalFileTarget(trimmedTarget) !== null;
 
   const submitForm = () => {
     if (!form || !trimmedTarget) return;
-    const kind: ConversationBookmark['kind'] = webUrl ? 'url' : isPromptLink ? 'prompt' : 'file';
-    const isGlobal = form.global && kind !== 'prompt';
+    const resolvedChat = chatLink ?? (localPromptNumber !== null ? { conversationId, promptNumber: localPromptNumber } : null);
+    const kind: ConversationBookmark['kind'] = resolvedChat ? 'chat' : webUrl ? 'url' : 'file';
+    const isGlobal = form.global;
     const wasGlobal = form.id !== null && projectBookmarks.some((b) => b.id === form.id);
     const item: ConversationBookmark = {
       id: form.id ?? createBookmarkId(),
       kind,
-      target: trimmedTarget,
+      target: resolvedChat ? formatChatTarget(resolvedChat.conversationId, resolvedChat.promptNumber) : trimmedTarget,
       title: form.title.trim(),
       openIn: kind === 'file' ? form.openIn : undefined,
     };
@@ -157,19 +187,17 @@ export function ConversationBookmarks({
   };
 
   const renderBookmarkLink = (bookmark: ConversationBookmark, shouldSuppressClick: (id: string) => boolean) => {
-    const href = bookmark.kind === 'url'
-      ? (isWebUrl(bookmark.target) ? bookmark.target.trim() : null)
-      : bookmark.kind === 'file' ? localFileHref(bookmark.target, projectBasePath) : null;
-    const Icon = BOOKMARK_ICONS[bookmark.kind];
+    const href = bookmarkHref(bookmark);
+    const Icon = BOOKMARK_ICONS[bookmark.kind] ?? FileText;
     const content = (
       <>
         <Icon size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />
-        <span className="min-w-0 truncate">{bookmarkLabel(bookmark, prompts)}</span>
+        <span className="min-w-0 truncate">{bookmarkLabel(bookmark, conversationId, prompts, conversationTitles)}</span>
       </>
     );
     if (!href) {
       return (
-        <button type="button" onClick={() => { if (!shouldSuppressClick(bookmark.id)) openBookmark(bookmark, onOpenPrompt); }} className={rowButtonClassName}>
+        <button type="button" onClick={() => { if (!shouldSuppressClick(bookmark.id)) openBookmark(bookmark); }} className={rowButtonClassName}>
           {content}
         </button>
       );
@@ -184,9 +212,9 @@ export function ConversationBookmarks({
         onClick={(event) => {
           if (shouldSuppressClick(bookmark.id)) {
             event.preventDefault();
-          } else if (bookmark.kind === 'file' || window.__AGENT_DOCK_CLIENT === 'jcef') {
+          } else if (bookmark.kind !== 'url' || window.__AGENT_DOCK_CLIENT === 'jcef' || resolveChatLink(bookmark.target)) {
             event.preventDefault();
-            openBookmark(bookmark, onOpenPrompt);
+            openBookmark(bookmark);
           }
         }}
         className={`${rowButtonClassName} text-foreground hover:no-underline`}
@@ -223,7 +251,10 @@ export function ConversationBookmarks({
               {
                 label: 'Copy',
                 icon: <Copy size={13} aria-hidden="true" />,
-                onClick: () => { navigator.clipboard?.writeText(bookmark.target).catch(() => {}); },
+                onClick: () => {
+                  const text = bookmark.kind === 'chat' ? (bookmarkHref(bookmark) ?? bookmark.target) : bookmark.target;
+                  navigator.clipboard?.writeText(text).catch(() => {});
+                },
               },
               {
                 label: 'Edit',
@@ -369,15 +400,13 @@ export function ConversationBookmarks({
               </div>
             )}
 
-            {!isPromptLink && (
-              <div className={formRowClassName}>
-                <span className="section-medium:hidden" aria-hidden="true" />
-                <label className="inline-flex cursor-pointer items-center gap-2">
-                  <Checkbox checked={form.global} onCheckedChange={(global) => setForm({ ...form, global })} className="!top-0" />
-                  <span>Show in all chats</span>
-                </label>
-              </div>
-            )}
+            <div className={formRowClassName}>
+              <span className="section-medium:hidden" aria-hidden="true" />
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <Checkbox checked={form.global} onCheckedChange={(global) => setForm({ ...form, global })} className="!top-0" />
+                <span>Show in all chats</span>
+              </label>
+            </div>
           </div>
         )}
       </FormDialog>

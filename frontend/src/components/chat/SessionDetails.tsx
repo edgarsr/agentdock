@@ -6,8 +6,18 @@ import { ConversationActivity } from './ConversationActivity';
 import { ConversationBookmarks } from './ConversationBookmarks';
 import { ConversationNotes } from './ConversationNotes';
 
-/** The details sidebar's content element; null on Home. */
-export const DetailsSidebarContext = createContext<HTMLElement | null>(null);
+export interface DetailsSidebarContextValue {
+  element: HTMLElement | null;
+  onOpenConversation: (conversationId: string, promptNumber?: number) => void;
+  conversationTitles: ReadonlyMap<string, string>;
+}
+
+/** The details sidebar's portal element and cross-chat navigation helpers. */
+export const DetailsSidebarContext = createContext<DetailsSidebarContextValue>({
+  element: null,
+  onOpenConversation: () => {},
+  conversationTitles: new Map(),
+});
 
 interface SessionDetailsProps {
   conversationId: string;
@@ -21,14 +31,22 @@ interface SessionDetailsProps {
 
 /** The active chat's bookmarks and notes in the details sidebar. */
 export function SessionDetails({ conversationId, notes, prompts, onOpenPrompt, onImageClick, previewImage, isActive }: SessionDetailsProps) {
-  const detailsElement = useContext(DetailsSidebarContext);
-  if (!detailsElement || !isActive) return null;
+  const { element, onOpenConversation, conversationTitles } = useContext(DetailsSidebarContext);
+  if (!element || !isActive) return null;
   return createPortal(
     <>
       <ConversationActivity prompts={prompts} onOpenPrompt={onOpenPrompt} />
-      <ConversationBookmarks notes={notes} prompts={prompts} onOpenPrompt={onOpenPrompt} onOpenImage={onImageClick} previewImage={previewImage} />
+      <ConversationBookmarks
+        conversationId={conversationId}
+        notes={notes}
+        prompts={prompts}
+        onOpenConversation={onOpenConversation}
+        conversationTitles={conversationTitles}
+        onOpenImage={onImageClick}
+        previewImage={previewImage}
+      />
       <ConversationNotes conversationId={conversationId} notes={notes} onImageClick={onImageClick} />
     </>,
-    detailsElement
+    element
   );
 }

@@ -32,9 +32,25 @@ internal object HistoryReplayStore {
     fun loadConversationNotes(projectPath: String?, conversationId: String): ConversationNotesData {
         synchronized(HistoryConversationIndexService) {
             val (cleanProject, cleanId) = resolveConversationKey(projectPath, conversationId) ?: return ConversationNotesData()
-            return readConversationNotes(HistoryStorage.conversationNotesFile(cleanProject, cleanId))
-                ?: ConversationNotesData()
+            val notes = readConversationNotes(HistoryStorage.conversationNotesFile(cleanProject, cleanId))
+                ?: return ConversationNotesData()
+            return normalizeConversationNotes(notes, cleanId)
         }
+    }
+
+    private val legacyPromptTarget = Regex("^#[1-9]\\d*$")
+
+    private fun normalizeConversationNotes(notes: ConversationNotesData, conversationId: String): ConversationNotesData {
+        if (notes.bookmarks.none { (it["kind"] as? JsonPrimitive)?.contentOrNull == "prompt" }) return notes
+        return notes.copy(bookmarks = notes.bookmarks.map { item ->
+            val kind = (item["kind"] as? JsonPrimitive)?.contentOrNull
+            val target = (item["target"] as? JsonPrimitive)?.contentOrNull?.trim()
+            if (kind == "prompt" && target != null && legacyPromptTarget.matches(target)) {
+                JsonObject(item + mapOf("kind" to JsonPrimitive("chat"), "target" to JsonPrimitive("chat:$conversationId$target")))
+            } else {
+                item
+            }
+        })
     }
 
     fun loadProjectBookmarks(projectPath: String?): List<JsonObject> {
@@ -67,7 +83,7 @@ internal object HistoryReplayStore {
     }
 
     private fun filterProjectBookmarks(bookmarks: List<JsonObject>): List<JsonObject> =
-        bookmarks.filter { (it["kind"] as? JsonPrimitive)?.contentOrNull.let { kind -> kind == "url" || kind == "file" } }
+        bookmarks.filter { (it["kind"] as? JsonPrimitive)?.contentOrNull.let { kind -> kind == "url" || kind == "file" || kind == "chat" } }
 
     fun saveConversationNotes(
         projectPath: String?,
@@ -101,7 +117,8 @@ internal object HistoryReplayStore {
         synchronized(HistoryConversationIndexService) {
             val (cleanProject, cleanId) = resolveConversationKey(projectPath, conversationId) ?: return null
             val file = HistoryStorage.conversationNotesFile(cleanProject, cleanId)
-            val current = readConversationNotes(file) ?: ConversationNotesData()
+            val current = readConversationNotes(file)?.let { normalizeConversationNotes(it, cleanId) }
+                ?: ConversationNotesData()
             val (nextBookmarks, result) = transform(current.bookmarks)
             if (nextBookmarks == null) return null to result
             val (storedBookmarks, _) = writeConversationNotesLocked(
