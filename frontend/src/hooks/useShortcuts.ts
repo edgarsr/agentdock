@@ -34,6 +34,7 @@ export function useKeyDown(handler: (event: KeyboardEvent) => boolean, enabled =
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (window.__agentDockDisconnected) return;
       if (handlerRef.current(event)) event.preventDefault();
     };
     window.addEventListener('keydown', onKeyDown);

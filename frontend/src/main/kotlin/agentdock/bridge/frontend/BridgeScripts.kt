@@ -198,6 +198,7 @@ internal object BridgeScripts {
             });
             window.addEventListener('pageshow', function() { sessionStorage.removeItem('agentDockUiId'); });
             window.__agentDockInvoke = function(name, payload) {
+                if (lost) return;
                 if (window.__agentDockUnloading) return postKeepalive([{ n: name, p: payload }]);
                 if (name === 'saveUiWorkspace') {
                     workspace = payload;
@@ -210,6 +211,10 @@ internal object BridgeScripts {
                 fetch('takeover?' + query, { method: 'POST' }).then(function() { location.reload(); });
             };
             window.__reloadUi = function() { location.reload(); };
+            // Saving the page in Chromium aborts the EventSource stream and drops the connection.
+            window.addEventListener('keydown', function(e) {
+                if (e.ctrlKey !== e.metaKey && !e.altKey && !e.shiftKey && (e.keyCode === 83 || e.key === 's' || e.key === 'S')) e.preventDefault();
+            });
             document.addEventListener('visibilitychange', function() {
                 window.dispatchEvent(new CustomEvent('agent-dock-ui-visibility', { detail: !document.hidden }));
             });
