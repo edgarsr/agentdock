@@ -3,7 +3,7 @@ export function getMenuItems(menu: HTMLDivElement | null): HTMLButtonElement[] {
     return [];
   }
   // Items of a submenu nested in the menu belong to the submenu.
-  return Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+  return Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
     .filter((item) => item.closest('[role="menu"]') === menu);
 }
 

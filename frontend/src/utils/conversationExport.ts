@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { useSyncExternalStore } from 'react';
 import markdownCss from '../styles/markdown.css?inline';
 import exportCss from '../styles/export.css?inline';
 import { markdownHtml } from '../components/chat/MarkdownMessage';
@@ -6,21 +7,42 @@ import type { Message, PlanBlock, RichContentBlock } from '../types/chat';
 import { storedImageUrl } from './imageUrls';
 import { imageDataSrc } from './toolCallImages';
 
-const EXPORT_EVENT = 'agent-dock-export-chat';
+const messageProviders = new Map<string, () => Message[]>();
+let exporting: ReadonlySet<string> = new Set();
+const listeners = new Set<() => void>();
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
+const setExporting = (id: string, active: boolean) => {
+  const next = new Set(exporting);
+  if (active) next.add(id);
+  else next.delete(id);
+  exporting = next;
+  listeners.forEach((listener) => listener());
+};
+
+/** Conversation IDs currently exporting as HTML. */
+export const useExportingConversations = (): ReadonlySet<string> =>
+  useSyncExternalStore(subscribe, () => exporting);
+
+/** Registers [getMessages] for the open chat [conversationId]; returns the unsubscribe. */
+export function registerConversationExport(conversationId: string, getMessages: () => Message[]): () => void {
+  messageProviders.set(conversationId, getMessages);
+  return () => { if (messageProviders.get(conversationId) === getMessages) messageProviders.delete(conversationId); };
+}
 
 /** Asks the open chat [conversationId] to save itself as an HTML file titled [title]. */
 export function requestConversationExport(conversationId: string, title: string): void {
-  window.dispatchEvent(new CustomEvent(EXPORT_EVENT, { detail: { conversationId, title } }));
-}
-
-/** Calls [onExport] with the title whenever the chat [conversationId] is asked to export itself; returns the unsubscribe. */
-export function listenForConversationExport(conversationId: string, onExport: (title: string) => void): () => void {
-  const listener = (event: Event) => {
-    const detail = (event as CustomEvent<{ conversationId: string; title: string }>).detail;
-    if (detail.conversationId === conversationId) onExport(detail.title);
-  };
-  window.addEventListener(EXPORT_EVENT, listener);
-  return () => window.removeEventListener(EXPORT_EVENT, listener);
+  const messages = !exporting.has(conversationId) ? messageProviders.get(conversationId)?.() : undefined;
+  if (!messages) return;
+  setExporting(conversationId, true);
+  // Let the UI paint the spinner before synchronous Markdown rendering runs.
+  requestAnimationFrame(() => setTimeout(() => {
+    void exportConversationHtml(title, messages).catch(() => {}).finally(() => setExporting(conversationId, false));
+  }, 0));
 }
 
 /**
@@ -50,7 +72,9 @@ function messageHtml(message: Message): string {
     ? (user ? userContentHtml(blocks) : blocks.map(assistantBlockHtml).join(''))
     : message.content.trim() && (user ? bubble(escapeHtml(message.content)) : markdownBody(message.content));
   if (!content) return '';
-  return `<div class="message"><div class="role">${escapeHtml(user ? 'User' : message.agentName || 'Assistant')}</div>${content}</div>`;
+  const time = user ? formatTimestamp(message.timestamp) : '';
+  const role = `${user ? 'User' : message.agentName || 'Assistant'}${time ? ` ${time}` : ''}`;
+  return `<div class="message"><div class="role">${escapeHtml(role)}</div>${content}</div>`;
 }
 
 // The prompt's text with its references, quotes and images among it, as the chat shows them.
@@ -154,6 +178,14 @@ function saveHtmlFile(name: string, html: string): void {
 
 function fileName(title: string): string {
   return title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'Chat';
+}
+
+function formatTimestamp(timestamp?: number): string {
+  if (timestamp === undefined) return '';
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `on ${p(date.getDate())}.${p(date.getMonth() + 1)}.${date.getFullYear()} at ${p(date.getHours())}:${p(date.getMinutes())}`;
 }
 
 function escapeHtml(text: string): string {

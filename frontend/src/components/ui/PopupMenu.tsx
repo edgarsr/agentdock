@@ -12,7 +12,8 @@ export const chosenMenuItemClassName = `bg-accent text-accent-foreground group-h
 /** Styled like the chat input dropdowns (`ChatDropdown`); see `popupMenuActions` for `compact`. */
 export const popupMenuItemClassName = (compact: boolean, chosen = false) => `my-0.5 flex w-full items-center rounded pl-2
   pr-3 text-left outline-none hover:bg-accent hover:text-accent-foreground
-  focus-visible:shadow-[inset_0_0_0_1px_var(--ide-Button-default-focusColor)] ${compact ? 'min-h-[26px]' : 'min-h-8'}
+  focus-visible:shadow-[inset_0_0_0_1px_var(--ide-Button-default-focusColor)]
+  disabled:pointer-events-none disabled:opacity-50 ${compact ? 'min-h-[26px]' : 'min-h-8'}
   ${chosen ? chosenMenuItemClassName : 'text-foreground'}`;
 
 export const popupMenuPanelClassName = `z-50 w-max rounded-md border border-border bg-background-secondary px-1 py-0.5
@@ -21,6 +22,7 @@ export const popupMenuPanelClassName = `z-50 w-max rounded-md border border-bord
 export interface PopupMenuAction {
   label: string;
   icon: ReactNode;
+  disabled?: boolean;
   onClick: () => void;
 }
 
@@ -36,6 +38,7 @@ export const popupMenuActions = (
     key={action.label}
     type="button"
     role="menuitem"
+    disabled={action.disabled}
     onClick={() => {
       close();
       action.onClick();

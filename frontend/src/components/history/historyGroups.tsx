@@ -24,15 +24,16 @@ export const existingGroup = (groups: string[], group: string | null) =>
  * (`onExport`), and for a conversation of the history (`item`) pinning, moving to a group, opening in the terminal,
  * copying the path of its stored data (while there is data), archiving or unarchiving, and deleting.
  */
-export function conversationMenuActions(item: HistorySessionMeta | undefined, { groups, canOpenCli, onRename, onExport, onDelete }: {
+export function conversationMenuActions(item: HistorySessionMeta | undefined, { groups, canOpenCli, onRename, onExport, exportDisabled, onDelete }: {
   groups: string[];
   canOpenCli: boolean;
   onRename: () => void;
   onExport?: () => void;
+  exportDisabled?: boolean;
   onDelete: () => void;
 }): Array<PopupMenuAction | ((close: () => void) => ReactNode)> {
   const rename = { label: 'Rename', icon: <Pencil size={12} aria-hidden="true" />, onClick: onRename };
-  const exportHtml = onExport ? [{ label: 'Export as HTML', icon: <FileDown size={12} aria-hidden="true" />, onClick: onExport }] : [];
+  const exportHtml = onExport ? [{ label: 'Export as HTML', icon: <FileDown size={12} aria-hidden="true" />, disabled: exportDisabled, onClick: onExport }] : [];
   if (!item) return [rename, ...exportHtml];
   const { projectPath, conversationId, dataFilePath } = item;
   return [

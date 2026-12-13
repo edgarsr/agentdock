@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { EllipsisVertical, X } from 'lucide-react';
+import { EllipsisVertical, Loader2, X } from 'lucide-react';
 import { conversationKeyOf } from '../../types/chat';
 import type { AgentOption, ChatTab, HistorySessionMeta, TabUiFlags } from '../../types/chat';
 import { ACPBridge } from '../../utils/bridge';
-import { requestConversationExport } from '../../utils/conversationExport';
+import { requestConversationExport, useExportingConversations } from '../../utils/conversationExport';
 import { focusChatOutput } from '../../hooks/useShortcuts';
 import ConfirmationModal from '../ConfirmationModal';
 import { PopupMenu, popupMenuActions } from '../ui/PopupMenu';
@@ -30,15 +30,26 @@ export interface OpenChatListProps {
 }
 
 /**
- * An open chat's permission request, reply in progress, queued prompts or unread reply, the first of them; `className`
- * places it.
+ * An open chat's HTML export, permission request, reply in progress, queued prompts or unread reply, the first of them;
+ * `className` places it.
  */
-export function ChatStatusIndicator({ flags, tooltipPlacement, className }: {
+export function ChatStatusIndicator({ flags, exporting = false, tooltipPlacement, className }: {
   flags: TabUiFlags | undefined;
+  exporting?: boolean;
   tooltipPlacement?: 'top' | 'bottom';
   className: string;
 }) {
   const box = 'flex h-3.5 w-3.5 shrink-0 items-center justify-center self-center';
+  if (exporting) {
+    return (
+      <Tooltip variant="minimal" placement={tooltipPlacement} content="Exporting HTML…"
+        className={`shrink-0 self-center cursor-default ${className}`}>
+        <span data-open-chat-status role="img" aria-label="Exporting HTML" className={box}>
+          <Loader2 size={14} className="animate-spin text-foreground-secondary" aria-hidden="true" />
+        </span>
+      </Tooltip>
+    );
+  }
   if (flags?.warning) return <span className={`${box} ${className}`}><span className="h-2 w-2 rounded-full bg-warning" /></span>;
   if (flags?.processing) return <span className={`${box} ${className}`}><span className="h-2 w-2 rounded-full bg-foreground-secondary animate-pulse" /></span>;
   if (flags?.queued) {
@@ -91,6 +102,7 @@ export function OpenChatList({
   const tooltipPlacement = sidebar ? 'top' : 'bottom';
   const historyByConversationId = new Map(historyList.map((item) => [item.conversationId, item]));
   const groups = useMemo(() => historyGroups(historyList), [historyList]);
+  const exportingConversations = useExportingConversations();
 
   if (chats.length === 0) return null;
 
@@ -132,7 +144,8 @@ export function OpenChatList({
       <div ref={listRef} className={sidebar ? 'pb-1' : undefined}>
         {chats.map((tab) => {
           const flags = tabUi[tab.id];
-          const hasStatus = flags?.warning || flags?.processing || flags?.queued || flags?.unread;
+          const isExporting = !tab.closed && exportingConversations.has(tab.conversationId);
+          const hasStatus = isExporting || flags?.warning || flags?.processing || flags?.queued || flags?.unread;
           const conversationId = conversationKeyOf(tab);
           const historyItem = historyByConversationId.get(conversationId);
           const pinned = historyItem?.pinned === true;
@@ -205,6 +218,7 @@ export function OpenChatList({
                       canOpenCli,
                       onRename: () => setRenamingTabId(tab.id),
                       onExport: tab.closed ? undefined : () => requestConversationExport(tab.conversationId, tab.title),
+                      exportDisabled: isExporting,
                       onDelete: () => historyItem && setPendingDeleteChat({
                         conversationId,
                         projectPath: historyItem.projectPath,
@@ -228,7 +242,7 @@ export function OpenChatList({
                   ) : null}
                 </>
               )}
-              <ChatStatusIndicator flags={flags} tooltipPlacement={tooltipPlacement} className="ml-1 mr-2" />
+              <ChatStatusIndicator flags={flags} exporting={isExporting} tooltipPlacement={tooltipPlacement} className="ml-1 mr-2" />
             </div>
           );
         })}

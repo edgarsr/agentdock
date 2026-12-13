@@ -11,7 +11,7 @@ import {
   prepareConversationHandoff,
   prepareConversationHandoffWithInheritedContext,
 } from '../../utils/conversationHandoff';
-import { exportConversationHtml, listenForConversationExport } from '../../utils/conversationExport';
+import { registerConversationExport } from '../../utils/conversationExport';
 import { ACPBridge } from '../../utils/bridge';
 import MessageList, { chatImages, type ChatImage } from './MessageList';
 import ChatInput from './ChatInput';
@@ -322,9 +322,7 @@ export default function ChatSessionView({
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
-  useEffect(() => listenForConversationExport(conversationId, (title) => {
-    void exportConversationHtml(title, messagesRef.current);
-  }), [conversationId]);
+  useEffect(() => registerConversationExport(conversationId, () => messagesRef.current), [conversationId]);
 
   const handleForkFromMessage = useCallback((messageId: string) => {
     const currentMessages = messagesRef.current;
