@@ -78,6 +78,7 @@ class HistoryBridge(
         val text: String = "",
         val attachments: List<JsonObject> = emptyList(),
         val bookmarks: List<JsonObject>? = null,
+        val adapterName: String? = null,
         val storedBookmarkTargets: Map<String, String>? = null,
         val updatedBookmarks: List<JsonObject>? = null
     )
@@ -279,21 +280,26 @@ class HistoryBridge(
                 try {
                     val request = permissiveJson.decodeFromString<ConversationNotesPayload>(payload)
                     val projectPath = request.projectPath?.trim()?.takeIf { it.isNotEmpty() } ?: defaultProjectPath
-                    val storedTargets = HistoryReplayStore.saveConversationNotes(
+                    val result = HistoryReplayStore.saveConversationNotes(
                         projectPath,
                         request.conversationId,
                         request.text,
                         request.attachments,
-                        request.bookmarks
+                        request.bookmarks,
+                        request.adapterName
                     )
-                    if (storedTargets.isNotEmpty()) {
+                    if (result.storedTargets.isNotEmpty()) {
                         pushConversationNotes(
                             host,
                             ConversationNotesPayload(
                                 conversationId = request.conversationId,
-                                storedBookmarkTargets = storedTargets
+                                storedBookmarkTargets = result.storedTargets
                             )
                         )
+                    }
+                    if (result.indexChanged) {
+                        val history = AgentDockHistoryService.getHistoryList(projectPath)
+                        pushHistoryList(permissiveJson.encodeToString(history))
                     }
                 } catch (e: Exception) {
                     sendJsError("Error saving conversation notes: ${e.message}")

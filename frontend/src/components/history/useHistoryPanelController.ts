@@ -15,10 +15,10 @@ interface TextSearch {
   snippets: Record<string, string>;
 }
 
-function getItemAgents(item: HistorySessionMeta): string[] {
-  return item.allAdapterNames && item.allAdapterNames.length > 0
+export function getItemAgents(item: HistorySessionMeta): string[] {
+  return (item.allAdapterNames && item.allAdapterNames.length > 0
     ? item.allAdapterNames
-    : [item.adapterName];
+    : [item.adapterName]).filter(Boolean);
 }
 
 function formatConversationLength(promptCount?: number) {

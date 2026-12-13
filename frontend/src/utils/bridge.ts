@@ -574,8 +574,9 @@ export const ACPBridge = {
     attachments: ChatAttachment[],
     bookmarks?: ConversationBookmark[],
     projectPath?: string,
+    adapterName?: string,
   ) => {
-    window.__saveConversationNotes?.({ conversationId, text, attachments, bookmarks, projectPath });
+    window.__saveConversationNotes?.({ conversationId, text, attachments, bookmarks, projectPath, adapterName });
   },
 
   onConversationNotes: (callback: (e: CustomEvent<ConversationNotesEvent>) => void) =>

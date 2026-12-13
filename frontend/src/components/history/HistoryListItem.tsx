@@ -14,6 +14,7 @@ import { searchPattern } from '../chat/ChatSearch';
 import { HighlightedText } from './HighlightedText';
 import { HistoryNotesIndicator } from './HistoryNotesIndicator';
 import { conversationMenuActions } from './historyGroups';
+import { getItemAgents } from './useHistoryPanelController';
 
 function handleHistoryRowKeyDown(
   event: React.KeyboardEvent<HTMLDivElement>,
@@ -75,10 +76,10 @@ export function HistoryListItem({
 }: HistoryListItemProps) {
   const conversationId = item.conversationId;
   // In the order last used, the current agent last.
-  const itemAgents = item.allAdapterNames?.length ? item.allAdapterNames : [item.adapterName];
+  const itemAgents = getItemAgents(item);
   const previousAgents = itemAgents.filter((agentId) => agentId !== item.adapterName);
   const mainAgent = agents.find((agent) => agent.id === item.adapterName);
-  const canOpenCli = !isOpen && !!mainAgent?.cliResumeAvailable;
+  const canOpenCli = !isOpen && Boolean(item.sessionId) && !!mainAgent?.cliResumeAvailable;
   const query = searchQuery.trim();
   const activate = () => onOpenSession(item);
   // Shown until the history list brings the new title, so the old one does not flash back.

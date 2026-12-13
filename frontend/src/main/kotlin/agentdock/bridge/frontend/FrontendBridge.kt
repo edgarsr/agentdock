@@ -259,22 +259,24 @@ internal class FrontendBridge(
         if (raw.isBlank()) return
         val root = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
         val chatStates = root["chatStates"] as? JsonObject ?: return
-        val projectPaths = (root["chats"] as? JsonArray).orEmpty().mapNotNull { entry ->
+        val chatsById = (root["chats"] as? JsonArray).orEmpty().mapNotNull { entry ->
             val chat = entry as? JsonObject ?: return@mapNotNull null
             val id = chat["conversationId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val path = (chat["historySession"] as? JsonObject)?.get("projectPath")?.jsonPrimitive?.contentOrNull
-            path?.takeIf { it.isNotBlank() }?.let { id to it }
+            id to chat
         }.toMap()
         val pending = chatStates.entries.mapNotNull { (conversationId, value) ->
             if (conversationId in savedNotesSinceWorkspace) return@mapNotNull null
             val state = value as? JsonObject ?: return@mapNotNull null
             if (state["notesDirty"]?.jsonPrimitive?.booleanOrNull != true) return@mapNotNull null
-            if (state["notesPersisted"]?.jsonPrimitive?.booleanOrNull != true) return@mapNotNull null
             val attachments = (state["notesAttachments"] as? JsonArray).orEmpty()
                 .filter { (it as? JsonObject)?.get("isInline")?.jsonPrimitive?.booleanOrNull != false }
             val bookmarks = (state["notesBookmarks"] as? JsonArray) ?: JsonArray(emptyList())
+            val chat = chatsById[conversationId]
+            val projectPath = (chat?.get("historySession") as? JsonObject)?.get("projectPath")?.jsonPrimitive?.contentOrNull
+            val adapterName = chat?.get("agentId")?.jsonPrimitive?.contentOrNull
             val payload = buildJsonObject {
-                projectPaths[conversationId]?.let { put("projectPath", it) }
+                projectPath?.takeIf { it.isNotBlank() }?.let { put("projectPath", it) }
+                adapterName?.takeIf { it.isNotBlank() }?.let { put("adapterName", it) }
                 put("conversationId", conversationId)
                 put("text", state["notesText"]?.jsonPrimitive?.contentOrNull.orEmpty())
                 put("attachments", JsonArray(attachments))

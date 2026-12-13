@@ -15,7 +15,6 @@ export interface ChatWorkspaceState {
   notesAttachments?: ChatAttachment[];
   notesBookmarks?: ConversationBookmark[];
   notesDirty?: boolean;
-  notesPersisted?: boolean;
 }
 
 interface AppWorkspaceState {

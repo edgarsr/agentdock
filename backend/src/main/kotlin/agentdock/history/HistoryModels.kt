@@ -126,7 +126,10 @@ internal data class HistoryConversationIndexEntry(
     val promptCount: Int? = null,
     val transcriptPath: String? = null,
     val usedAdapterNames: List<String> = emptyList(),
-    val sessions: List<HistorySessionIndexEntry> = emptyList()
+    val sessions: List<HistorySessionIndexEntry> = emptyList(),
+    /** Timestamps for conversations persisted from notes/bookmarks before any agent session exists. */
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
 )
 
 @Serializable

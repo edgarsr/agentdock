@@ -155,8 +155,8 @@ export function OpenChatList({
             : undefined;
           // Pinned chats show the pin; the row menu pins the others.
           const showPinButton = togglePin && pinned;
-          // Resuming in the terminal suits only closed chats.
-          const canOpenCli = !!tab.closed && agents.some((agent) => agent.id === historyItem?.adapterName && agent.cliResumeAvailable);
+          // Resuming in the terminal suits only closed chats with a recorded agent session.
+          const canOpenCli = !!tab.closed && Boolean(historyItem?.sessionId) && agents.some((agent) => agent.id === historyItem?.adapterName && agent.cliResumeAvailable);
           const isActive = tab.id === activeTabId;
 
           return (

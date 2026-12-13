@@ -712,6 +712,7 @@ declare global {
       text: string;
       attachments: ChatAttachment[];
       bookmarks?: ConversationBookmark[];
+      adapterName?: string;
     }) => void;
     __loadProjectBookmarks?: () => void;
     __saveProjectBookmarks?: (json: string) => void;

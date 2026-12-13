@@ -107,7 +107,11 @@ internal object HistoryConversationIndexService {
             ),
             transcriptPath = mergedConversation?.transcriptPath,
             usedAdapterNames = moveAdapterNameToEnd(
-                base = effectiveUsedAdapterNames(mergedConversation, inheritedAdapterNames),
+                base = if (mergedConversation?.sessions.isNullOrEmpty()) {
+                    inheritedAdapterNames
+                } else {
+                    effectiveUsedAdapterNames(mergedConversation, inheritedAdapterNames)
+                },
                 adapterName = cleanAdapterName
             ),
             sessions = updatedSessions
@@ -193,7 +197,7 @@ internal object HistoryConversationIndexService {
                 }
                 matchesTargetSession
             }
-            if (filteredSessions.isEmpty()) {
+            if (filteredSessions.isEmpty() && conversation.sessions.isNotEmpty()) {
                 null
             } else {
                 conversation.copy(sessions = filteredSessions)
@@ -358,7 +362,9 @@ internal object HistoryConversationIndexService {
             usedAdapterNames = normalizeAdapterNames(
                 adapterNamesForConversation(left) + adapterNamesForConversation(right)
             ),
-            sessions = mergedSessionsByKey.values.toList()
+            sessions = mergedSessionsByKey.values.toList(),
+            createdAt = if (mergedSessionsByKey.isEmpty()) listOfNotNull(left.createdAt, right.createdAt).minOrNull() else null,
+            updatedAt = if (mergedSessionsByKey.isEmpty()) listOfNotNull(left.updatedAt, right.updatedAt).maxOrNull() else null
         )
     }
 

@@ -774,14 +774,10 @@ export function useChatSession({
     initialItems: restoredState?.queuedPrompts,
   });
 
-  const hasCompletedPrompt = Boolean(historySession)
-    || historyMessages.length > 0
-    || liveMessages.some((message) => message.role === 'assistant' && message.metaComplete);
-
   const notes = useConversationNotes({
     conversationId,
     projectPath: historySession?.projectPath,
-    hasCompletedPrompt,
+    adapterName: selectedAgentId,
     restoredNotes: restored ? restoredState : undefined,
   });
 
@@ -798,7 +794,6 @@ export function useChatSession({
     notesAttachments: notes.attachments,
     notesBookmarks: notes.bookmarks,
     notesDirty: notes.dirty,
-    notesPersisted: notes.persisted,
   };
   useEffect(() => uiWorkspace.registerChat(conversationId, () => {
     const state = workspaceStateRef.current!;
@@ -817,7 +812,6 @@ export function useChatSession({
     notes.attachments,
     notes.bookmarks,
     notes.dirty,
-    notes.persisted,
   ]);
   useEffect(uiWorkspace.saveSoon, [queuedPrompts, isSending]);
 

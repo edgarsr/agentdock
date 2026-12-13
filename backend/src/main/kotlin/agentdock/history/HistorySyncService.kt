@@ -102,15 +102,17 @@ internal object HistorySyncService {
 
     private suspend fun syncProjectIndexLocked(projectPath: String): List<HistoryConversationIndexEntry> {
         // Listing can take up to SESSION_LIST_TIMEOUT, so the index is read only afterwards, under the index lock.
+        val syncStartedAt = System.currentTimeMillis()
         val availableSessionResult = collectSyncedAvailableSessionMeta(projectPath)
         return synchronized(HistoryConversationIndexService) {
-            applyAvailableSessions(projectPath, availableSessionResult)
+            applyAvailableSessions(projectPath, availableSessionResult, syncStartedAt)
         }
     }
 
     private fun applyAvailableSessions(
         projectPath: String,
-        availableSessionResult: AvailableSessionMetaResult
+        availableSessionResult: AvailableSessionMetaResult,
+        syncStartedAt: Long
     ): List<HistoryConversationIndexEntry> {
         val indexFile = HistoryStorage.ensureProjectIndexFile(projectPath)
         val rawExisting = HistoryStorage.readProjectIndex(indexFile)
@@ -121,16 +123,24 @@ internal object HistorySyncService {
         val scannedAdapters = availableSessionResult.scannedAdapters
 
         val availableByKey = availableSessions.associateBy { "${it.adapterName}:${it.sessionId}" }
+        val liveKeys = liveSessionKeys(projectPath)
         val discoveredAt = System.currentTimeMillis()
         val keptKeys = linkedSetOf<String>()
         var changed = existing.size != rawExisting.size
 
         val syncedExisting = existing.mapNotNull { conversation ->
+            if (isNotesOnlyConversation(conversation)) {
+                return@mapNotNull conversation
+            }
             val keptSessions = conversation.sessions.mapNotNull { session ->
                 val key = "${session.adapterName}:${session.sessionId}"
                 val meta = availableByKey[key]
                 if (meta == null) {
-                    if (session.adapterName in scannedAdapters) return@mapNotNull null
+                    val createdOrUpdatedDuringSync =
+                        session.createdAt >= syncStartedAt || session.updatedAt >= syncStartedAt
+                    if (session.adapterName in scannedAdapters && !createdOrUpdatedDuringSync && key !in liveKeys) {
+                        return@mapNotNull null
+                    }
                     if (!keptKeys.add(key)) return@mapNotNull null
                     return@mapNotNull session
                 }
@@ -289,6 +299,15 @@ internal object HistorySyncService {
         )
     }
 
+    private fun liveSessionKeys(projectPath: String): Set<String> {
+        val project = findOpenProject(projectPath) ?: return emptySet()
+        return AcpClientService.getInstance(project).sessions.values.mapNotNullTo(hashSetOf()) { context ->
+            val adapterName = context.activeAdapterNameRef.get()?.takeIf(String::isNotBlank) ?: return@mapNotNullTo null
+            val sessionId = context.sessionIdRef.get()?.takeIf(String::isNotBlank) ?: return@mapNotNullTo null
+            "$adapterName:$sessionId"
+        }
+    }
+
     private fun findOpenProject(projectPath: String): Project? {
         val cleanProjectPath = canonicalHistoryProjectPath(projectPath)
         if (cleanProjectPath.isBlank()) return null
@@ -377,14 +396,38 @@ internal object HistorySyncService {
         return conversations
             .filter { runCatching { HistoryStorage.requireSafeConversationId(it.id) }.isSuccess }
             .mapNotNull { conversation ->
-                val visibleSessions = conversation.sessions.filter { session ->
-                    runCatching { AcpAdapterPaths.isDownloaded(session.adapterName) }.getOrDefault(false)
-                }
-                val latestSession = visibleSessions.maxByOrNull { it.updatedAt } ?: return@mapNotNull null
                 val visibleAdapterNames = HistoryConversationIndexService.adapterNamesForConversation(conversation)
                     .filter { adapterName ->
                         runCatching { AcpAdapterPaths.isDownloaded(adapterName) }.getOrDefault(false)
                     }
+                val hasNotes = "${conversation.id}${HistoryStorage.CONVERSATION_NOTES_FILE_SUFFIX}" in conversationFileNames
+                if (conversation.sessions.isEmpty()) {
+                    if (!isNotesOnlyConversation(conversation)) return@mapNotNull null
+                    val createdAt = conversation.createdAt ?: 0L
+                    val updatedAt = conversation.updatedAt ?: createdAt
+                    return@mapNotNull SessionMeta(
+                        sessionId = "",
+                        adapterName = visibleAdapterNames.lastOrNull().orEmpty(),
+                        conversationId = conversation.id,
+                        sessionCount = 0,
+                        promptCount = 0,
+                        projectPath = projectPath,
+                        title = conversation.title.ifBlank { "New" },
+                        filePath = "",
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                        deletable = true,
+                        allAdapterNames = visibleAdapterNames,
+                        pinned = conversation.pinned,
+                        archived = conversation.archived,
+                        group = conversation.group,
+                        hasNotes = hasNotes
+                    )
+                }
+                val visibleSessions = conversation.sessions.filter { session ->
+                    runCatching { AcpAdapterPaths.isDownloaded(session.adapterName) }.getOrDefault(false)
+                }
+                val latestSession = visibleSessions.maxByOrNull { it.updatedAt } ?: return@mapNotNull null
                 SessionMeta(
                     sessionId = latestSession.sessionId,
                     adapterName = latestSession.adapterName,
@@ -408,10 +451,13 @@ internal object HistorySyncService {
                     pinned = conversation.pinned,
                     archived = conversation.archived,
                     group = conversation.group,
-                    hasNotes = "${conversation.id}${HistoryStorage.CONVERSATION_NOTES_FILE_SUFFIX}" in conversationFileNames
+                    hasNotes = hasNotes
                 )
             }.sortedWith(compareByDescending<SessionMeta> { it.pinned }.thenByDescending { it.updatedAt })
     }
+
+    private fun isNotesOnlyConversation(conversation: HistoryConversationIndexEntry): Boolean =
+        conversation.sessions.isEmpty() && (conversation.createdAt != null || conversation.updatedAt != null)
 
     private data class AdapterSessionScan(
         val adapterId: String,

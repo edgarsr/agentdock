@@ -24,14 +24,17 @@ function nextId(prefix: string): string {
 }
 
 /** Chat continuing a history conversation; `closed` lists a pinned one without opening it. */
-function historyChat(item: HistorySessionMeta, closed = false): ChatTab {
+function historyChat(item: HistorySessionMeta, closed = false, agentId = item.adapterName): ChatTab {
+  const hasSession = Boolean(item.sessionId);
   return {
     id: nextId('tab'),
     title: item.title || 'New',
     conversationId: item.conversationId,
-    agentId: item.adapterName,
-    historySession: item,
-    inheritedAdapterNames: item.allAdapterNames || [item.adapterName],
+    agentId: agentId || undefined,
+    ...(hasSession ? {
+      historySession: item,
+      inheritedAdapterNames: item.allAdapterNames || [item.adapterName],
+    } : {}),
     closed,
   };
 }
@@ -560,14 +563,17 @@ export function useAppController() {
       return existing.id;
     }
 
-    const historyTab = historyChat(item);
+    const agentId = item.sessionId || runnableAgents.some((agent) => agent.id === item.adapterName)
+      ? item.adapterName
+      : defaultNewTabAgentId;
+    const historyTab = historyChat(item, false, agentId);
     setChats((prev) => (existing
       ? prev.map((chat) => (chat.id === existing.id ? historyTab : chat))
       : [...prev, historyTab]));
     initTabUi(historyTab.id);
     activateChat(historyTab.id);
     return historyTab.id;
-  }, [activateChat, initTabUi]);
+  }, [activateChat, defaultNewTabAgentId, initTabUi, runnableAgents]);
 
   const clearPendingPromptScroll = useCallback((key: number) => {
     setPendingPromptScroll((current) => (current?.key === key ? null : current));

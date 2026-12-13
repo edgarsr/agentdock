@@ -10,7 +10,6 @@ export interface ConversationNotesController {
   bookmarks: ConversationBookmark[];
   loadRevision: number;
   dirty: boolean;
-  persisted: boolean;
   setText: (text: string) => void;
   setAttachments: (attachments: ChatAttachment[]) => void;
   setBookmarks: (bookmarks: BookmarksUpdate) => void;
@@ -20,18 +19,17 @@ export interface ConversationNotesController {
 export function useConversationNotes({
   conversationId,
   projectPath,
-  hasCompletedPrompt,
+  adapterName,
   restoredNotes,
 }: {
   conversationId: string;
   projectPath?: string;
-  hasCompletedPrompt: boolean;
+  adapterName?: string;
   restoredNotes?: {
     notesText?: string;
     notesAttachments?: ChatAttachment[];
     notesBookmarks?: ConversationBookmark[];
     notesDirty?: boolean;
-    notesPersisted?: boolean;
   };
 }): ConversationNotesController {
   const initialDirty = Boolean(restoredNotes?.notesDirty);
@@ -41,18 +39,23 @@ export function useConversationNotes({
     attachments: initialDirty ? (restoredNotes?.notesAttachments ?? []) : ([] as ChatAttachment[]),
     bookmarks: initialDirty ? (restoredNotes?.notesBookmarks ?? []) : ([] as ConversationBookmark[]),
     dirty: initialDirty,
-    loadedPersisted: Boolean(restoredNotes?.notesPersisted),
     loadRevision: 1,
   });
-  const persisted = hasCompletedPrompt || state.loadedPersisted;
-  const ref = useRef({ ...state, persisted, bookmarksDirty: initialDirty });
-  ref.current.persisted = persisted;
+  const ref = useRef({ ...state, adapterName, bookmarksDirty: initialDirty });
+  ref.current.adapterName = adapterName;
 
   const flushSave = useCallback(() => {
-    if (!ref.current.dirty || !ref.current.persisted) return;
+    if (!ref.current.dirty) return;
     const inline = ref.current.attachments.filter((item) => item.isInline !== false);
     const bookmarksToSave = ref.current.bookmarksDirty ? ref.current.bookmarks : undefined;
-    ACPBridge.saveConversationNotes(conversationId, ref.current.text, inline, bookmarksToSave, projectPath);
+    ACPBridge.saveConversationNotes(
+      conversationId,
+      ref.current.text,
+      inline,
+      bookmarksToSave,
+      projectPath,
+      ref.current.adapterName,
+    );
     ref.current.dirty = false;
     ref.current.bookmarksDirty = false;
     setState((prev) => (prev.dirty ? { ...prev, dirty: false } : prev));
@@ -78,9 +81,17 @@ export function useConversationNotes({
     update({ bookmarks: typeof next === 'function' ? next(ref.current.bookmarks) : next }, true);
   }, [update]);
 
+  const prevAdapterRef = useRef(adapterName);
   useEffect(() => {
-    if (hasCompletedPrompt && ref.current.dirty) flushSave();
-  }, [hasCompletedPrompt, flushSave]);
+    const prev = prevAdapterRef.current;
+    prevAdapterRef.current = adapterName;
+    if (!prev || !adapterName || prev === adapterName) return;
+    const { text, attachments, bookmarks, dirty } = ref.current;
+    if (dirty || text.trim() || attachments.length > 0 || bookmarks.length > 0) {
+      ref.current.dirty = true;
+      flushSave();
+    }
+  }, [adapterName, flushSave]);
 
   useEffect(() => {
     const unsub = ACPBridge.onConversationNotes((e) => {
@@ -104,26 +115,18 @@ export function useConversationNotes({
         const nextBookmarks = payload.updatedBookmarks;
         ref.current.bookmarks = nextBookmarks;
         ref.current.bookmarksDirty = false;
-        if (nextBookmarks.length > 0) ref.current.persisted = true;
-        setState((prev) => ({
-          ...prev,
-          bookmarks: nextBookmarks,
-          loadedPersisted: prev.loadedPersisted || nextBookmarks.length > 0,
-        }));
+        setState((prev) => ({ ...prev, bookmarks: nextBookmarks }));
         return;
       }
       if (ref.current.dirty) return;
       const text = payload.text ?? '';
       const attachments = payload.attachments ?? [];
       const bookmarks = payload.bookmarks ?? [];
-      const hasStoredNotes = Boolean(text || attachments.length > 0 || bookmarks.length > 0);
-      if (hasStoredNotes) ref.current.persisted = true;
       if (
         text === ref.current.text &&
         JSON.stringify(attachments) === JSON.stringify(ref.current.attachments) &&
         JSON.stringify(bookmarks) === JSON.stringify(ref.current.bookmarks)
       ) {
-        if (hasStoredNotes) setState((prev) => (prev.loadedPersisted ? prev : { ...prev, loadedPersisted: true }));
         return;
       }
       ref.current.text = text;
@@ -134,7 +137,6 @@ export function useConversationNotes({
         text,
         attachments,
         bookmarks,
-        loadedPersisted: prev.loadedPersisted || hasStoredNotes,
         loadRevision: prev.loadRevision + 1,
       }));
     });
@@ -156,7 +158,6 @@ export function useConversationNotes({
     bookmarks: state.bookmarks,
     loadRevision: state.loadRevision,
     dirty: state.dirty,
-    persisted,
     setText,
     setAttachments,
     setBookmarks,

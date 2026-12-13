@@ -85,27 +85,69 @@ internal object HistoryReplayStore {
     private fun filterProjectBookmarks(bookmarks: List<JsonObject>): List<JsonObject> =
         bookmarks.filter { (it["kind"] as? JsonPrimitive)?.contentOrNull.let { kind -> kind == "url" || kind == "file" || kind == "chat" } }
 
+    data class SaveConversationNotesResult(
+        val storedTargets: Map<String, String> = emptyMap(),
+        val indexChanged: Boolean = false
+    )
+
     fun saveConversationNotes(
         projectPath: String?,
         conversationId: String,
         text: String,
         attachments: List<JsonObject>,
-        bookmarks: List<JsonObject>? = null
-    ): Map<String, String> {
+        bookmarks: List<JsonObject>? = null,
+        adapterName: String? = null
+    ): SaveConversationNotesResult {
         synchronized(HistoryConversationIndexService) {
-            val (cleanProject, cleanId) = resolveConversationKey(projectPath, conversationId) ?: return emptyMap()
+            val (cleanProject, cleanId) = resolveConversationKey(projectPath, conversationId) ?: return SaveConversationNotesResult()
             val file = HistoryStorage.conversationNotesFile(cleanProject, cleanId)
-            if (!file.isFile && HistoryStorage.readExistingProjectIndex(cleanProject).none { it.id == cleanId }) return emptyMap()
+            val hadNotesFile = file.isFile
             val previousBookmarks = readConversationNotes(file)?.bookmarks.orEmpty()
-            return writeConversationNotesLocked(
+            val effectiveBookmarks = bookmarks ?: previousBookmarks
+            val hasContent = text.trim().isNotEmpty() || attachments.isNotEmpty() || effectiveBookmarks.isNotEmpty()
+            val (_, storedTargets) = writeConversationNotesLocked(
                 cleanProject,
                 cleanId,
                 file,
                 previousBookmarks,
                 text,
                 attachments,
-                bookmarks ?: previousBookmarks
-            ).second
+                effectiveBookmarks
+            )
+            var indexWritten = false
+            if (hasContent) {
+                val indexFile = HistoryStorage.ensureProjectIndexFile(cleanProject)
+                val conversations = HistoryStorage.readProjectIndex(indexFile)
+                val targetIndex = conversations.indexOfFirst { it.id == cleanId }
+                val cleanAdapter = adapterName?.trim()?.takeIf { it.isNotEmpty() }
+                val now = System.currentTimeMillis()
+                if (targetIndex < 0) {
+                    conversations.add(
+                        HistoryConversationIndexEntry(
+                            id = cleanId,
+                            usedAdapterNames = listOfNotNull(cleanAdapter),
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    )
+                    indexWritten = true
+                } else if (conversations[targetIndex].sessions.isEmpty()) {
+                    val existing = conversations[targetIndex]
+                    conversations[targetIndex] = existing.copy(
+                        usedAdapterNames = listOfNotNull(cleanAdapter).ifEmpty { existing.usedAdapterNames },
+                        createdAt = existing.createdAt ?: now,
+                        updatedAt = now
+                    )
+                    indexWritten = true
+                }
+                if (indexWritten) {
+                    HistoryStorage.writeProjectIndex(indexFile, conversations)
+                }
+            }
+            return SaveConversationNotesResult(
+                storedTargets = storedTargets,
+                indexChanged = indexWritten || (hadNotesFile != file.isFile)
+            )
         }
     }
 
