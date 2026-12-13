@@ -243,8 +243,11 @@ internal class BookmarksMcpServer : Disposable {
     }
 
     private fun listBookmarks(binding: SessionBinding): ToolResult {
-        val bookmarks = HistoryReplayStore.loadConversationNotes(binding.projectPath, binding.conversationId).bookmarks
-        return ToolResult(JsonArray(bookmarks.map(::formatBookmarkForAgent)).toString())
+        val projectBookmarks = HistoryReplayStore.loadProjectBookmarks(binding.projectPath)
+            .map { JsonObject(it + ("global" to JsonPrimitive(true))) }
+        val localBookmarks = HistoryReplayStore.loadConversationNotes(binding.projectPath, binding.conversationId)
+            .bookmarks.map(::formatBookmarkForAgent)
+        return ToolResult(JsonArray(projectBookmarks + localBookmarks).toString())
     }
 
     private fun addBookmark(binding: SessionBinding, args: JsonObject): ToolResult {
@@ -433,7 +436,7 @@ internal class BookmarksMcpServer : Disposable {
             [
               {
                 "name": "list_bookmarks",
-                "description": "List all bookmarks saved in the current conversation (URLs, files, prompt references like #3, and image bookmark metadata).",
+                "description": "List all bookmarks visible in the current conversation: project-wide bookmarks (marked with global: true, read-only here) and conversation bookmarks (URLs, files, prompt references like #3, and image bookmark metadata).",
                 "inputSchema": { "type": "object", "properties": {} }
               },
               {

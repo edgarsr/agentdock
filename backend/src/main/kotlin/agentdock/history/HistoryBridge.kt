@@ -300,6 +300,28 @@ class HistoryBridge(
                 }
             }
         }
+
+        host.register("loadProjectBookmarks") {
+            scope.launch(notesSaveDispatcher) {
+                try {
+                    pushProjectBookmarks(HistoryReplayStore.loadProjectBookmarks(defaultProjectPath))
+                } catch (e: Exception) {
+                    sendJsError("Error loading project bookmarks: ${e.message}")
+                }
+            }
+        }
+
+        host.register("saveProjectBookmarks") { payload ->
+            if (payload.isBlank()) return@register
+            scope.launch(notesSaveDispatcher + NonCancellable) {
+                try {
+                    val bookmarks = permissiveJson.decodeFromString<List<JsonObject>>(payload)
+                    HistoryReplayStore.saveProjectBookmarks(defaultProjectPath, bookmarks)
+                } catch (e: Exception) {
+                    sendJsError("Error saving project bookmarks: ${e.message}")
+                }
+            }
+        }
     }
 
     private fun pushHistoryList(jsonArray: String) {
@@ -310,6 +332,11 @@ class HistoryBridge(
     private fun pushDeleteResult(result: DeleteHistoryResultPayload) {
         val escaped = permissiveJson.encodeToString(result).jsStringLiteral()
         host.eval(jsCallback("__onHistoryDeleteResult", "JSON.parse($escaped)"))
+    }
+
+    private fun pushProjectBookmarks(bookmarks: List<JsonObject>) {
+        val escaped = permissiveJson.encodeToString(bookmarks).jsStringLiteral()
+        host.eval(jsCallback("__onProjectBookmarks", "JSON.parse($escaped)"))
     }
 
     private fun sendJsError(msg: String) {

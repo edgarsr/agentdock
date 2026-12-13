@@ -3,6 +3,7 @@ package agentdock.history
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import agentdock.utils.atomicWriteText
 import java.io.File
 
@@ -35,6 +36,38 @@ internal object HistoryReplayStore {
                 ?: ConversationNotesData()
         }
     }
+
+    fun loadProjectBookmarks(projectPath: String?): List<JsonObject> {
+        synchronized(HistoryConversationIndexService) {
+            val cleanProject = canonicalHistoryProjectPath(projectPath)
+            if (cleanProject.isBlank()) return emptyList()
+            val file = HistoryStorage.projectBookmarksFile(cleanProject)
+            if (!file.isFile) return emptyList()
+            val parsed = runCatching {
+                HistoryStorage.json.decodeFromString<List<JsonObject>>(file.readText())
+            }.getOrNull() ?: return emptyList()
+            return filterProjectBookmarks(parsed)
+        }
+    }
+
+    fun saveProjectBookmarks(projectPath: String?, bookmarks: List<JsonObject>): List<JsonObject> {
+        synchronized(HistoryConversationIndexService) {
+            val cleanProject = canonicalHistoryProjectPath(projectPath)
+            if (cleanProject.isBlank()) return emptyList()
+            val filtered = filterProjectBookmarks(bookmarks)
+            val file = HistoryStorage.projectBookmarksFile(cleanProject)
+            if (filtered.isEmpty()) {
+                deleteHistoryFileIfExists(file)
+            } else {
+                file.parentFile?.let { if (!it.exists()) it.mkdirs() }
+                file.atomicWriteText(HistoryStorage.json.encodeToString(filtered))
+            }
+            return filtered
+        }
+    }
+
+    private fun filterProjectBookmarks(bookmarks: List<JsonObject>): List<JsonObject> =
+        bookmarks.filter { (it["kind"] as? JsonPrimitive)?.contentOrNull.let { kind -> kind == "url" || kind == "file" } }
 
     fun saveConversationNotes(
         projectPath: String?,

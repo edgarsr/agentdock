@@ -101,6 +101,8 @@ internal object BridgeScripts {
             window.__searchHistoryConversations = function(payload) { invoke('searchHistoryConversations', JSON.stringify(payload)); };
             window.__loadConversationNotes = function(payload) { invoke('loadConversationNotes', JSON.stringify(payload)); };
             window.__saveConversationNotes = function(payload) { invoke('saveConversationNotes', JSON.stringify(payload)); };
+            window.__loadProjectBookmarks = function() { invoke('loadProjectBookmarks', ''); };
+            window.__saveProjectBookmarks = function(json) { invoke('saveProjectBookmarks', json); };
 
             window.__loadMcpServers = function() { invoke('loadMcpServers', ''); };
             window.__saveMcpServers = function(json) { invoke('saveMcpServers', json); };

@@ -43,6 +43,10 @@ internal object HistoryStorage {
         return File(projectIndexFile(projectPath).parentFile, "ephemeral-sessions.json")
     }
 
+    fun projectBookmarksFile(projectPath: String): File {
+        return File(projectIndexFile(projectPath).parentFile, "bookmarks.json")
+    }
+
     fun ensureProjectConversationsDir(projectPath: String): File {
         val dir = projectConversationsDir(projectPath)
         if (!dir.exists()) {

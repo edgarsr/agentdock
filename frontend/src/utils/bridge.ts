@@ -51,6 +51,7 @@ import {
   CustomAcpStatusEvent,
   ModeEvent,
   PermissionRequestEvent,
+  ProjectBookmarksEvent,
   PromptLibraryEvent,
   SessionIdEvent,
   SessionConfigOptionsEvent,
@@ -64,6 +65,10 @@ import {
 
 let bridgeRequestCounter = 0;
 let latestGlobalSettings: GlobalSettingsPayload | undefined;
+let latestProjectBookmarks: ConversationBookmark[] = [];
+let projectBookmarksLoaded = false;
+let projectBookmarksSavedLocally = false;
+let projectBookmarksLoadQueued = false;
 const availableCommandsByAdapter = new Map<string, AvailableCommand[]>();
 const EMPTY_AVAILABLE_COMMANDS: AvailableCommand[] = [];
 const pendingRpcMethodsById = new Map<string | number, string>();
@@ -288,6 +293,13 @@ export const ACPBridge = {
 
     window.__onConversationNotes = (payload) => {
       window.dispatchEvent(new CustomEvent(EVENT_NAMES.CONVERSATION_NOTES, { detail: { payload } }));
+    };
+
+    window.__onProjectBookmarks = (bookmarks) => {
+      if (projectBookmarksSavedLocally) return;
+      latestProjectBookmarks = Array.isArray(bookmarks) ? bookmarks : [];
+      projectBookmarksLoaded = true;
+      window.dispatchEvent(new CustomEvent(EVENT_NAMES.PROJECT_BOOKMARKS, { detail: { bookmarks: latestProjectBookmarks } }));
     };
 
     window.__onUndoResult = (chatId, result) => {
@@ -562,6 +574,32 @@ export const ACPBridge = {
 
   onConversationNotes: (callback: (e: CustomEvent<ConversationNotesEvent>) => void) =>
     onBridgeEvent(EVENT_NAMES.CONVERSATION_NOTES, callback),
+
+  getProjectBookmarks: () => latestProjectBookmarks,
+
+  loadProjectBookmarks: () => {
+    if (projectBookmarksLoaded) return;
+    if (typeof window.__loadProjectBookmarks === 'function') {
+      window.__loadProjectBookmarks();
+    } else if (!projectBookmarksLoadQueued) {
+      projectBookmarksLoadQueued = true;
+      window.addEventListener('settings-bridge-ready', () => {
+        projectBookmarksLoadQueued = false;
+        if (!projectBookmarksLoaded) window.__loadProjectBookmarks?.();
+      }, { once: true });
+    }
+  },
+
+  saveProjectBookmarks: (bookmarks: ConversationBookmark[]) => {
+    latestProjectBookmarks = bookmarks;
+    projectBookmarksLoaded = true;
+    projectBookmarksSavedLocally = true;
+    window.dispatchEvent(new CustomEvent(EVENT_NAMES.PROJECT_BOOKMARKS, { detail: { bookmarks } }));
+    window.__saveProjectBookmarks?.(JSON.stringify(bookmarks));
+  },
+
+  onProjectBookmarks: (callback: (e: CustomEvent<ProjectBookmarksEvent>) => void) =>
+    onBridgeEvent(EVENT_NAMES.PROJECT_BOOKMARKS, callback),
 
   updateSessionMetadata: (payload: SessionMetadataUpdatePayload) => {
     window.__updateSessionMetadata?.(payload);

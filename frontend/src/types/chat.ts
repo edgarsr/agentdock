@@ -713,6 +713,8 @@ declare global {
       attachments: ChatAttachment[];
       bookmarks?: ConversationBookmark[];
     }) => void;
+    __loadProjectBookmarks?: () => void;
+    __saveProjectBookmarks?: (json: string) => void;
     __loadHistoryConversation?: (conversationId: string, projectPath: string, historyConversationId: string) => void;
     __attachChat?: (chatId: string, projectPath: string) => void;
     __loginAgent?: (adapterId: string, methodId: string) => void;
@@ -765,6 +767,7 @@ declare global {
     __onHistoryDeleteResult?: (result: HistoryDeleteResultPayload) => void;
     __onHistorySearchResult?: (result: HistorySearchResultPayload) => void;
     __onConversationNotes?: (payload: ConversationNotesPayload) => void;
+    __onProjectBookmarks?: (bookmarks: ConversationBookmark[]) => void;
     __onConversationReplayLoaded?: (payload: ConversationReplayLoadedPayload) => void;
     __onChatAttached?: (payload: ChatAttachedPayload) => void;
     __onAttachmentsAdded?: (chatId: string, files: ChatAttachment[]) => void;
