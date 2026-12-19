@@ -24,12 +24,13 @@ import {
   KEY_TAB_COMMAND,
   PASTE_COMMAND,
   LexicalEditor,
-  type MutationListener
+  type MutationListener,
+  type PasteCommandType
 } from 'lexical';
 import { $isListItemNode, $isListNode } from '@lexical/list';
 import { $createImageNode, ImageNode } from './ImageNode';
 import { ReferenceNode, $createReferenceNode, $isReferenceNode, type ReferenceKind } from './ReferenceNode';
-import { ChatAttachment, RichContentBlock } from '../../../types/chat';
+import { ChatAttachment, NoteFormatting, RichContentBlock } from '../../../types/chat';
 import { plainTextFromBlocks } from '../../../hooks/chatSession/messageBasics';
 import { buildPromptBlocks } from '../../../hooks/chatSession/promptBlocks';
 import { copyablePromptBlocks, pastedPrompt, PROMPT_MIME, withStoredImageData } from '../../../utils/promptClipboard';
@@ -164,10 +165,11 @@ export function CopyCutPlugin({ attachments }: { attachments: ChatAttachment[] }
   return null;
 }
 
-export function PasteLogPlugin({ attachments, onAttachmentsChange, inlineOnly = false }: {
+export function PasteLogPlugin({ attachments, onAttachmentsChange, inlineOnly = false, allowFormatting }: {
   attachments: ChatAttachment[];
   onAttachmentsChange: (items: ChatAttachment[]) => void;
   inlineOnly?: boolean;
+  allowFormatting: boolean;
 }) {
   const [editor] = useLexicalComposerContext();
   const attachmentsRef = useRef(attachments);
@@ -176,9 +178,11 @@ export function PasteLogPlugin({ attachments, onAttachmentsChange, inlineOnly = 
   useEffect(() => {
     return editor.registerCommand(
       PASTE_COMMAND,
-      (event: ClipboardEvent) => {
-        const plainText = event.clipboardData?.getData('text/plain');
-        const prompt = pastedPrompt(event.clipboardData?.getData(PROMPT_MIME) || '')
+      (event: PasteCommandType) => {
+        const data = 'clipboardData' in event ? event.clipboardData
+          : allowFormatting && 'dataTransfer' in event ? event.dataTransfer : null;
+        const plainText = data?.getData('text/plain') || (allowFormatting && 'data' in event ? event.data : null);
+        const prompt = pastedPrompt(data?.getData(PROMPT_MIME) || '')
           || pastedPrompt(plainText || '');
         if (prompt) {
           event.preventDefault();
@@ -189,12 +193,11 @@ export function PasteLogPlugin({ attachments, onAttachmentsChange, inlineOnly = 
         }
 
         // Text wins over images: Office apps (e.g. Excel) add a rendered picture of copied text.
-        if (!plainText) {
-          const files = Array.from(event.clipboardData?.items || [])
-            .filter((item) => item.type.startsWith('image/'))
-            .map((item) => item.getAsFile())
-            .filter((file): file is File => !!file);
-          if (files.length === 0) return false;
+        const files = plainText ? [] : Array.from(data?.items || [])
+          .filter((item) => item.type.startsWith('image/'))
+          .map((item) => item.getAsFile())
+          .filter((file): file is File => !!file);
+        if (files.length) {
           event.preventDefault();
           for (const file of files) {
             const reader = new FileReader();
@@ -214,17 +217,18 @@ export function PasteLogPlugin({ attachments, onAttachmentsChange, inlineOnly = 
           return true;
         }
 
-        // Copied lists, such as those of chat messages, keep their markers and nesting only in the HTML.
-        const text = markdownFromHtmlLists(event.clipboardData?.getData('text/html') || '')
-          ?? pastedMarkdown(plainText.replace(/\r\n/g, '\n').replace(/\r/g, '\n'));
-
+        // Notes never fall through to Lexical's rich paste, even for an HTML-only clipboard.
+        if (!plainText && !allowFormatting) return false;
         event.preventDefault();
-        editor.update(() => $insertComposerText(text, attachmentsRef.current));
+        const html = data?.getData('text/html');
+        const text = (html && markdownFromHtmlLists(html, !plainText))
+          || (plainText && pastedMarkdown(plainText.replace(/\r\n?/g, '\n')));
+        if (text) editor.update(() => $insertComposerText(text, attachmentsRef.current));
         return true;
       },
       COMMAND_PRIORITY_HIGH
     );
-  }, [editor, attachments, onAttachmentsChange, inlineOnly]);
+  }, [editor, attachments, onAttachmentsChange, inlineOnly, allowFormatting]);
 
   return null;
 }
@@ -281,16 +285,14 @@ export function KeyboardPlugin({
   return null;
 }
 
-export function PlainTextFormattingGuardPlugin() {
+export function FormattingGuardPlugin({ allowFormatting }: { allowFormatting: boolean }) {
   const [editor] = useLexicalComposerContext();
 
-  useEffect(() => {
-    return editor.registerCommand(
-      FORMAT_TEXT_COMMAND,
-      () => true,
-      COMMAND_PRIORITY_CRITICAL
-    );
-  }, [editor]);
+  useEffect(() => editor.registerCommand(
+    FORMAT_TEXT_COMMAND,
+    (format) => !allowFormatting || (format !== 'bold' && format !== 'italic'),
+    COMMAND_PRIORITY_CRITICAL
+  ), [editor, allowFormatting]);
 
   return null;
 }
@@ -658,25 +660,22 @@ export function ClearEditorPlugin({ inputValue }: { inputValue: string }) {
   return null;
 }
 
-export function LoadComposerDraftPlugin({
-  revision,
-  inputValue,
-  attachments,
-  selectEnd = true,
-}: {
+export function LoadComposerDraftPlugin(props: {
   revision: number;
   inputValue: string;
+  formatting?: NoteFormatting;
   attachments: ChatAttachment[];
   selectEnd?: boolean;
 }) {
   const [editor] = useLexicalComposerContext();
-  const draftRef = useRef({ inputValue, attachments, selectEnd });
-  draftRef.current = { inputValue, attachments, selectEnd };
+  const { revision } = props;
+  const draftRef = useRef(props);
+  draftRef.current = props;
 
   useEffect(() => {
     if (revision === 0) return;
     const draft = draftRef.current;
-    restoreComposerContent(editor, draft.inputValue, draft.attachments, undefined, draft.selectEnd);
+    restoreComposerContent(editor, draft.inputValue, draft.attachments, undefined, draft.selectEnd, draft.formatting);
   }, [editor, revision]);
 
   return null;

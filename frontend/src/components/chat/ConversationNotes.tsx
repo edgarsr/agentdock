@@ -16,13 +16,30 @@ export function ConversationNotes({
   const flushRef = useRef(notes.flush);
   flushRef.current = notes.flush;
 
-  useEffect(() => () => flushRef.current(), []);
+  const focused = useRef(false);
+  useEffect(() => () => {
+    if (focused.current) window.__setNotesFocused?.(false);
+    flushRef.current();
+  }, []);
 
   return (
     // Fills the height left below the other sections; `min-h-0`: a longer text scrolls in the editor, not the sidebar.
     <div
+      onFocus={() => {
+        focused.current = true;
+        window.__setNotesFocused?.(true);
+      }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) notes.flush();
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        focused.current = false;
+        window.__setNotesFocused?.(false);
+        notes.flush();
+      }}
+      onKeyDown={(event) => {
+        // A formatting shortcut handled by Lexical must not also trigger a configured app shortcut.
+        if (event.defaultPrevented && (event.ctrlKey || event.metaKey) && /^(KeyB|KeyI)$/.test(event.code)) {
+          event.stopPropagation();
+        }
       }}
       className="flex min-h-0 flex-[1_0_160px] flex-col"
     >
@@ -31,6 +48,7 @@ export function ConversationNotes({
         composerRevision={0}
         editorContainerRef={editorContainerRef}
         inputValue={notes.text}
+        formatting={notes.formatting}
         composerLoadRevision={notes.loadRevision}
         attachments={notes.attachments}
         sendMode="enter"

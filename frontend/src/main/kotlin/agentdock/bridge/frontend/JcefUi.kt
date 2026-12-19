@@ -37,6 +37,10 @@ internal class JcefUi(
 ) : UiSink, Disposable {
 
     private val commands = FrontendCommands()
+    @Volatile
+    var notesFocused = false
+        private set
+
     private val query = JBCefJSQuery.create(browser as JBCefBrowserBase)
     /** Hiding the tool window or switching away from the editor tab hides the browser component. */
     private val visibilityListener = HierarchyListener { event ->
@@ -60,6 +64,7 @@ internal class JcefUi(
         window.__takeOverUi = function() { window.__agentDockInvoke('takeOverUi', ''); };
         window.__reloadUi = function() { window.__agentDockInvoke('reloadUi', ''); };
         window.__openInBrowser = function() { window.__agentDockInvoke('openInBrowser', ''); };
+        window.__setNotesFocused = function(focused) { window.__agentDockInvoke('notesFocused', String(focused)); };
     """.trimIndent()
 
     /** Shows the UI here again; the page reloads and restores it. */
@@ -68,7 +73,10 @@ internal class JcefUi(
         reload()
     }
 
-    override fun supersede() = eval(BridgeScripts.ELSEWHERE)
+    override fun supersede() {
+        notesFocused = false
+        eval(BridgeScripts.ELSEWHERE)
+    }
 
     override fun eval(js: String) {
         if (browser.isDisposed) return
@@ -87,6 +95,7 @@ internal class JcefUi(
     }
 
     override fun reload() {
+        notesFocused = false
         ApplicationManager.getApplication().invokeLater({
             if (!browser.isDisposed) load()
         }, ModalityState.any())
@@ -99,6 +108,8 @@ internal class JcefUi(
     }
 
     private fun installLocalCommands() {
+        commands.register("notesFocused") { notesFocused = it == "true" }
+
         commands.register("cursor") { cursorType ->
             ApplicationManager.getApplication().invokeLater({
                 runJcef {

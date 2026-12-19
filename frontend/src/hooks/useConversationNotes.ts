@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChatAttachment, ConversationBookmark } from '../types/chat';
+import type { ChatAttachment, ConversationBookmark, NoteContent, NoteFormatting } from '../types/chat';
+import type { ChatWorkspaceState } from '../utils/uiWorkspace';
 import { ACPBridge } from '../utils/bridge';
 
 export type BookmarksUpdate = ConversationBookmark[] | ((prev: ConversationBookmark[]) => ConversationBookmark[]);
 
-export interface ConversationNotesController {
-  text: string;
-  attachments: ChatAttachment[];
+export interface ConversationNotesController extends NoteContent {
   bookmarks: ConversationBookmark[];
   loadRevision: number;
   dirty: boolean;
-  setText: (text: string) => void;
+  setText: (text: string, formatting?: NoteFormatting) => void;
   setAttachments: (attachments: ChatAttachment[]) => void;
   setBookmarks: (bookmarks: BookmarksUpdate) => void;
   flush: () => void;
@@ -25,17 +24,13 @@ export function useConversationNotes({
   conversationId: string;
   projectPath?: string;
   adapterName?: string;
-  restoredNotes?: {
-    notesText?: string;
-    notesAttachments?: ChatAttachment[];
-    notesBookmarks?: ConversationBookmark[];
-    notesDirty?: boolean;
-  };
+  restoredNotes?: ChatWorkspaceState;
 }): ConversationNotesController {
   const initialDirty = Boolean(restoredNotes?.notesDirty);
   // loadRevision starts at 1 so LoadComposerDraftPlugin restores notes whenever the sidebar portal remounts.
   const [state, setState] = useState({
     text: initialDirty ? (restoredNotes?.notesText ?? '') : '',
+    formatting: initialDirty ? (restoredNotes?.notesFormatting ?? []) : ([] as NoteFormatting),
     attachments: initialDirty ? (restoredNotes?.notesAttachments ?? []) : ([] as ChatAttachment[]),
     bookmarks: initialDirty ? (restoredNotes?.notesBookmarks ?? []) : ([] as ConversationBookmark[]),
     dirty: initialDirty,
@@ -46,23 +41,19 @@ export function useConversationNotes({
 
   const flushSave = useCallback(() => {
     if (!ref.current.dirty) return;
-    const inline = ref.current.attachments.filter((item) => item.isInline !== false);
-    const bookmarksToSave = ref.current.bookmarksDirty ? ref.current.bookmarks : undefined;
-    ACPBridge.saveConversationNotes(
-      conversationId,
-      ref.current.text,
-      inline,
-      bookmarksToSave,
-      projectPath,
-      ref.current.adapterName,
-    );
+    const { text, formatting, attachments, bookmarks, bookmarksDirty, adapterName } = ref.current;
+    ACPBridge.saveConversationNotes({
+      conversationId, projectPath, adapterName, text, formatting,
+      attachments: attachments.filter((item) => item.isInline !== false),
+      bookmarks: bookmarksDirty ? bookmarks : undefined,
+    });
     ref.current.dirty = false;
     ref.current.bookmarksDirty = false;
     setState((prev) => (prev.dirty ? { ...prev, dirty: false } : prev));
   }, [conversationId, projectPath]);
 
   const update = useCallback((
-    patch: Partial<{ text: string; attachments: ChatAttachment[]; bookmarks: ConversationBookmark[] }>,
+    patch: Partial<NoteContent> & { bookmarks?: ConversationBookmark[] },
     immediate = false,
   ) => {
     Object.assign(ref.current, patch, { dirty: true });
@@ -71,8 +62,10 @@ export function useConversationNotes({
     if (immediate) flushSave();
   }, [flushSave]);
 
-  const setText = useCallback((text: string) => {
-    if (text !== ref.current.text) update({ text });
+  const setText = useCallback((text: string, formatting: NoteFormatting = []) => {
+    if (text !== ref.current.text || JSON.stringify(formatting) !== JSON.stringify(ref.current.formatting)) {
+      update({ text, formatting });
+    }
   }, [update]);
 
   const setAttachments = useCallback((attachments: ChatAttachment[]) => update({ attachments }), [update]);
@@ -120,25 +113,20 @@ export function useConversationNotes({
       }
       if (ref.current.dirty) return;
       const text = payload.text ?? '';
+      const formatting = payload.formatting ?? [];
       const attachments = payload.attachments ?? [];
       const bookmarks = payload.bookmarks ?? [];
       if (
         text === ref.current.text &&
+        JSON.stringify(formatting) === JSON.stringify(ref.current.formatting) &&
         JSON.stringify(attachments) === JSON.stringify(ref.current.attachments) &&
         JSON.stringify(bookmarks) === JSON.stringify(ref.current.bookmarks)
       ) {
         return;
       }
-      ref.current.text = text;
-      ref.current.attachments = attachments;
-      ref.current.bookmarks = bookmarks;
-      setState((prev) => ({
-        ...prev,
-        text,
-        attachments,
-        bookmarks,
-        loadRevision: prev.loadRevision + 1,
-      }));
+      const loaded = { text, formatting, attachments, bookmarks };
+      Object.assign(ref.current, loaded);
+      setState((prev) => ({ ...prev, ...loaded, loadRevision: prev.loadRevision + 1 }));
     });
     if (ref.current.dirty) flushSave();
     else ACPBridge.loadConversationNotes(conversationId, projectPath);
@@ -152,15 +140,5 @@ export function useConversationNotes({
     };
   }, [conversationId, projectPath, flushSave]);
 
-  return {
-    text: state.text,
-    attachments: state.attachments,
-    bookmarks: state.bookmarks,
-    loadRevision: state.loadRevision,
-    dirty: state.dirty,
-    setText,
-    setAttachments,
-    setBookmarks,
-    flush: flushSave,
-  };
+  return { ...state, setText, setAttachments, setBookmarks, flush: flushSave };
 }

@@ -288,10 +288,24 @@ export interface ConversationBookmark {
   openIn?: 'ide' | 'browser';
 }
 
-export interface ConversationNotesPayload {
+/** UTF-16 offsets across the note's text nodes, excluding list markers, line breaks and attachments. */
+export type NoteFormatting = [start: number, end: number, format: number][];
+
+export interface NoteContent {
+  text: string;
+  formatting: NoteFormatting;
+  attachments: ChatAttachment[];
+}
+
+export interface SaveConversationNotesPayload extends NoteContent {
+  projectPath?: string;
   conversationId: string;
-  text?: string;
-  attachments?: ChatAttachment[];
+  bookmarks?: ConversationBookmark[];
+  adapterName?: string;
+}
+
+export interface ConversationNotesPayload extends Partial<NoteContent> {
+  conversationId: string;
   bookmarks?: ConversationBookmark[];
   storedBookmarkTargets?: Record<string, string>;
   updatedBookmarks?: ConversationBookmark[];
@@ -706,14 +720,8 @@ declare global {
     __renameHistoryGroup?: (payload: { projectPath: string; group: string; newGroup: string }) => void;
     __searchHistoryConversations?: (payload: { projectPath: string; conversationIds: string[]; query: string }) => void;
     __loadConversationNotes?: (payload: { projectPath?: string; conversationId: string }) => void;
-    __saveConversationNotes?: (payload: {
-      projectPath?: string;
-      conversationId: string;
-      text: string;
-      attachments: ChatAttachment[];
-      bookmarks?: ConversationBookmark[];
-      adapterName?: string;
-    }) => void;
+    __setNotesFocused?: (focused: boolean) => void;
+    __saveConversationNotes?: (payload: SaveConversationNotesPayload) => void;
     __loadProjectBookmarks?: () => void;
     __saveProjectBookmarks?: (json: string) => void;
     __loadHistoryConversation?: (conversationId: string, projectPath: string, historyConversationId: string) => void;

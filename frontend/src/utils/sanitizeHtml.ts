@@ -44,15 +44,22 @@ function remoteImageHost(src: string): string | null {
 }
 
 /**
- * Rewrites local image paths to the unified `images/local/...` endpoint and puts a button in place of
+ * Wraps tables for horizontal scrolling, rewrites local image paths to `images/local/...` and puts a button in place of
  * each image from another host, except [shownImages], so a reply cannot send data to a server in an
  * image address without a click. The template does not load images.
  */
-function processMarkdownImages(html: string, shownImages: ReadonlySet<string>): string {
-  if (!html.includes('<img')) return html;
+function processMarkdownElements(html: string, shownImages: ReadonlySet<string>): string {
+  if (!html.includes('<img') && !html.includes('<table')) return html;
   const template = document.createElement('template');
   template.innerHTML = html;
   let changed = false;
+  template.content.querySelectorAll('table').forEach((table) => {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'markdown-table';
+    table.replaceWith(wrapper);
+    wrapper.append(table);
+    changed = true;
+  });
   template.content.querySelectorAll('img').forEach((img) => {
     const src = img.getAttribute('src') ?? '';
     if (isLocalImageHref(src)) {
@@ -79,7 +86,7 @@ function processMarkdownImages(html: string, shownImages: ReadonlySet<string>): 
 }
 
 export function sanitizeMarkdownHtml(html: string, shownImages = NO_SHOWN_IMAGES): string {
-  return processMarkdownImages(sanitizeMarkdownTags(html), shownImages);
+  return processMarkdownElements(sanitizeMarkdownTags(html), shownImages);
 }
 
 function sanitizeMarkdownTags(html: string): string {

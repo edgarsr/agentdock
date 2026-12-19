@@ -12,6 +12,7 @@ import {
   FileChangeStatsResultPayload,
   ForkConversationBase,
   GlobalSettingsPayload,
+  SaveConversationNotesPayload,
   SessionMetadataUpdatePayload,
   ToolCallEvent,
 } from '../types/chat';
@@ -568,16 +569,7 @@ export const ACPBridge = {
     window.__loadConversationNotes?.({ conversationId, projectPath });
   },
 
-  saveConversationNotes: (
-    conversationId: string,
-    text: string,
-    attachments: ChatAttachment[],
-    bookmarks?: ConversationBookmark[],
-    projectPath?: string,
-    adapterName?: string,
-  ) => {
-    window.__saveConversationNotes?.({ conversationId, text, attachments, bookmarks, projectPath, adapterName });
-  },
+  saveConversationNotes: (payload: SaveConversationNotesPayload) => window.__saveConversationNotes?.(payload),
 
   onConversationNotes: (callback: (e: CustomEvent<ConversationNotesEvent>) => void) =>
     onBridgeEvent(EVENT_NAMES.CONVERSATION_NOTES, callback),

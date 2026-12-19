@@ -1,6 +1,7 @@
 package agentdock.history
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
@@ -76,7 +77,8 @@ data class ConversationReplayData(
 data class ConversationNotesData(
     val text: String = "",
     val attachments: List<JsonObject> = emptyList(),
-    val bookmarks: List<JsonObject> = emptyList()
+    val bookmarks: List<JsonObject> = emptyList(),
+    val formatting: JsonArray? = null
 )
 
 data class ForkConversationBase(

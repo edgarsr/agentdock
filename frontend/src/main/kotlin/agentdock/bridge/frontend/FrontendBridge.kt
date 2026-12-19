@@ -279,6 +279,7 @@ internal class FrontendBridge(
                 adapterName?.takeIf { it.isNotBlank() }?.let { put("adapterName", it) }
                 put("conversationId", conversationId)
                 put("text", state["notesText"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                (state["notesFormatting"] as? JsonArray)?.let { put("formatting", it) }
                 put("attachments", JsonArray(attachments))
                 put("bookmarks", bookmarks)
             }

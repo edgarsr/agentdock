@@ -11,6 +11,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import agentdock.utils.jsCallback
 import agentdock.utils.jsStringLiteral
@@ -76,6 +77,7 @@ class HistoryBridge(
         val projectPath: String? = null,
         val conversationId: String,
         val text: String = "",
+        val formatting: JsonArray? = null,
         val attachments: List<JsonObject> = emptyList(),
         val bookmarks: List<JsonObject>? = null,
         val adapterName: String? = null,
@@ -264,6 +266,7 @@ class HistoryBridge(
                         ConversationNotesPayload(
                             conversationId = request.conversationId,
                             text = notes.text,
+                            formatting = notes.formatting,
                             attachments = notes.attachments,
                             bookmarks = notes.bookmarks
                         )
@@ -286,7 +289,8 @@ class HistoryBridge(
                         request.text,
                         request.attachments,
                         request.bookmarks,
-                        request.adapterName
+                        request.adapterName,
+                        request.formatting
                     )
                     if (result.storedTargets.isNotEmpty()) {
                         pushConversationNotes(

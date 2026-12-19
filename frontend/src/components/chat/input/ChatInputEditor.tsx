@@ -8,7 +8,7 @@ import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { ListPlugin } from '@lexical/react/LexicalListPlugin';
 import { ListItemNode, ListNode } from '@lexical/list';
 import { LexicalEditor } from 'lexical';
-import { ChatAttachment } from '../../../types/chat';
+import { ChatAttachment, NoteFormatting } from '../../../types/chat';
 import { listClassName } from '../shared/markdownLists';
 import { ChatInputActionsContext } from './ChatInputActionsContext';
 import { $composerText } from './composerContent';
@@ -26,7 +26,7 @@ import {
   ListEditingPlugin,
   LoadComposerDraftPlugin,
   PasteLogPlugin,
-  PlainTextFormattingGuardPlugin,
+  FormattingGuardPlugin,
   RegisterEditorPlugin,
 } from './ChatInputPlugins';
 
@@ -35,13 +35,14 @@ interface ChatInputEditorProps {
   composerRevision: number;
   editorContainerRef: RefObject<HTMLDivElement>;
   inputValue: string;
+  formatting?: NoteFormatting;
   composerLoadRevision: number;
   attachments: ChatAttachment[];
   sendMode: 'enter' | 'ctrl-enter';
   isActive: boolean;
   isDragOver: boolean;
   isSlashMenuOpen: boolean;
-  onInputChange: (value: string) => void;
+  onInputChange: (value: string, formatting?: NoteFormatting) => void;
   onAttachmentsChange: (items: ChatAttachment[]) => void;
   onImageClick: (src: string) => void;
   onOpenFile: (filePath: string, line?: number) => void;
@@ -59,6 +60,7 @@ export function ChatInputEditor({
   composerRevision,
   editorContainerRef,
   inputValue,
+  formatting,
   composerLoadRevision,
   attachments,
   sendMode,
@@ -77,17 +79,18 @@ export function ChatInputEditor({
   inlineOnly = false,
   compact = false,
 }: ChatInputEditorProps) {
+  const allowFormatting = formatting !== undefined;
   const initialConfig = useMemo(() => ({
     namespace: `ChatInput-${conversationId}`,
     nodes: [ImageNode, ReferenceNode, ListNode, ListItemNode],
     theme: {
       paragraph: 'm-0',
-      text: { base: 'text-foreground' },
+      text: { base: 'text-foreground', ...(allowFormatting && { bold: 'font-bold', italic: 'italic' }) },
       // The item that holds a nested list has no marker of its own.
       list: { ul: listClassName(false), ol: listClassName(true), nested: { listitem: 'list-none' } },
     },
     onError: (error: Error) => console.error(error),
-  }), [conversationId, composerRevision]);
+  }), [conversationId, composerRevision, allowFormatting]);
 
   return (
     <div ref={editorContainerRef} onKeyDownCapture={onKeyDownCapture}
@@ -110,10 +113,12 @@ export function ChatInputEditor({
           <ListPlugin />
           <ListEditingPlugin attachments={attachments} />
           {onEditorReady && <RegisterEditorPlugin onReady={onEditorReady} />}
-          <OnChangePlugin onChange={(editorState) => {
+          <OnChangePlugin ignoreSelectionChange={allowFormatting} onChange={(editorState) => {
             editorState.read(() => {
-              const text = $composerText();
-              if (text !== inputValue) onInputChange(text);
+              const styles = allowFormatting ? { ranges: [] } : undefined;
+              const text = $composerText(styles);
+              if (styles) onInputChange(text, styles.ranges);
+              else if (text !== inputValue) onInputChange(text);
             });
           }} />
           <ClearEditorPlugin inputValue={inputValue} />
@@ -121,13 +126,15 @@ export function ChatInputEditor({
           <LoadComposerDraftPlugin
             revision={composerLoadRevision}
             inputValue={inputValue}
+            formatting={formatting}
             attachments={attachments}
             selectEnd={isActive}
           />
           <CopyCutPlugin attachments={attachments} />
-          <PasteLogPlugin attachments={attachments} onAttachmentsChange={onAttachmentsChange} inlineOnly={inlineOnly} />
+          <PasteLogPlugin attachments={attachments} onAttachmentsChange={onAttachmentsChange}
+            inlineOnly={inlineOnly} allowFormatting={allowFormatting} />
           <KeyboardPlugin onSend={onSend} sendMode={sendMode} disabled={isSlashMenuOpen} />
-          <PlainTextFormattingGuardPlugin />
+          <FormattingGuardPlugin allowFormatting={allowFormatting} />
           <InlineAttachmentBackspacePlugin />
           <ExternalReferencePlugin
             isActive={isActive}

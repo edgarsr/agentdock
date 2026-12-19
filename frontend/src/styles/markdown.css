@@ -169,9 +169,12 @@
         @apply border-l-2 border-border pl-4 italic my-3;
     }
 
+    & .markdown-table {
+        @apply my-4 overflow-x-auto;
+    }
+
     & table {
-        /* A block that scrolls, so a wide table stays within the chat content. */
-        @apply block w-max max-w-full overflow-x-auto border-collapse my-4;
+        @apply w-full border-collapse;
     }
 
     & th {

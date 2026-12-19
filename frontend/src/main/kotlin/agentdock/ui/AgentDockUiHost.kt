@@ -515,7 +515,7 @@ class AgentDockUiHost(
                         e.id == KeyEvent.KEY_TYPED
                 }
 
-                if (!e.shouldGoDirectlyToJcef()) return false
+                if (!e.shouldGoDirectlyToJcef(jcefUi?.notesFocused == true)) return false
                 runJcef(browser) { browser.cefBrowser.sendKeyEvent(e) }
                 return true
             }
@@ -540,11 +540,13 @@ class AgentDockUiHost(
     }
 }
 
-private fun KeyEvent.shouldGoDirectlyToJcef(): Boolean {
+private fun KeyEvent.shouldGoDirectlyToJcef(notesFocused: Boolean): Boolean {
     if (id != KeyEvent.KEY_TYPED && id != KeyEvent.KEY_PRESSED && id != KeyEvent.KEY_RELEASED) {
         return false
     }
     if (isAltGraphDown) return keyChar != KeyEvent.CHAR_UNDEFINED
+    if (notesFocused && !isAltDown && !isShiftDown && isControlDown != isMetaDown &&
+        (keyCode == KeyEvent.VK_B || keyCode == KeyEvent.VK_I)) return true
     if (isPluginShortcut()) return true
     if (isAltDown || isMetaDown) return false
     if (isControlDown) return isTextControlShortcut()

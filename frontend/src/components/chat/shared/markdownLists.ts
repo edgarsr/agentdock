@@ -173,10 +173,10 @@ export function formatMarkdownList(list: MarkdownList, indent = ''): string {
 const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'BLOCKQUOTE', 'TR', 'TABLE', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
 const SKIPPED_TAGS = new Set(['STYLE', 'SCRIPT', 'META', 'TITLE', 'TEMPLATE']);
 
-/** Pasted HTML as [pastedMarkdown] gives pasted text, or null when it has no list, so its plain text is used instead. */
-export function markdownFromHtmlLists(html: string): string | null {
+/** Prefer clipboard text for non-lists unless HTML is the only representation. */
+export function markdownFromHtmlLists(html: string, htmlOnly = false): string | null {
   const body = new DOMParser().parseFromString(html, 'text/html').body;
-  if (!body.querySelector('li')) return null;
+  if (!htmlOnly && !body.querySelector('li')) return null;
 
   let text = '';
   // Where the outermost lists start and end in the text.
