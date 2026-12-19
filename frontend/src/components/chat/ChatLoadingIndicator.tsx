@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 
 interface ChatLoadingIndicatorProps {
   status: string | undefined;
   agentName: string | undefined;
+  promptStartedAtMillis?: number;
 }
 
 const ChatSpinnerIcon = () => (
@@ -29,20 +30,27 @@ const ChatSpinnerIcon = () => (
   </svg>
 );
 
-export function ChatLoadingIndicator({ status, agentName }: ChatLoadingIndicatorProps) {
-  const [seconds, setSeconds] = useState(0);
+function elapsedSeconds(startedAt: number) {
+  return Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+}
+
+export function ChatLoadingIndicator({ status, agentName, promptStartedAtMillis }: ChatLoadingIndicatorProps) {
+  const isInitializing = status === 'initializing';
+  const startRef = useRef(promptStartedAtMillis);
+  const [seconds, setSeconds] = useState(() =>
+    isInitializing || promptStartedAtMillis == null ? 0 : elapsedSeconds(promptStartedAtMillis)
+  );
 
   useEffect(() => {
-    // Only count if we've passed initialization
-    if (status !== 'initializing') {
-      const interval = setInterval(() => {
-        setSeconds(prev => prev + 1);
-      }, 1000);
-      return () => clearInterval(interval);
-    } else {
+    if (isInitializing) {
+      startRef.current = undefined;
       setSeconds(0);
+      return;
     }
-  }, [status]);
+    const startedAt = startRef.current ?? Date.now();
+    const interval = setInterval(() => setSeconds(elapsedSeconds(startedAt)), 1000);
+    return () => clearInterval(interval);
+  }, [isInitializing]);
 
   const formatTime = (totalSeconds: number) => {
     const mins = Math.floor(totalSeconds / 60);
@@ -53,8 +61,6 @@ export function ChatLoadingIndicator({ status, agentName }: ChatLoadingIndicator
     }
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
-
-  const isInitializing = status === 'initializing';
 
   return (
     <div className="flex items-center mt-4 gap-2 text-foreground-secondary text-ide-small">

@@ -569,6 +569,8 @@ function MessageList({
     setRevealedPromptCount(0);
   }, [messages, isSending, isHistoryReplaying]);
 
+  const lastMessage = messages[messages.length - 1];
+
   return (
     <div className="flex-1 flex flex-col min-h-0 relative">
       {isHistoryReplaying && messages.length === 0 && status === 'initializing' && (
@@ -697,7 +699,12 @@ function MessageList({
 
         {isSending && !isHistoryReplaying && (
           <div className="flex justify-start mb-8">
-            <ChatLoadingIndicator status={status} agentName={agentName} />
+            <ChatLoadingIndicator
+              key={lastMessage?.id}
+              status={status}
+              agentName={agentName}
+              promptStartedAtMillis={lastMessage?.metaComplete ? undefined : lastMessage?.promptStartedAtMillis}
+            />
           </div>
         )}
         </div>
