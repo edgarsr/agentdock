@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import { X } from 'lucide-react';
-import { AgentOption, ChatTab } from '../../types/chat';
+import { AgentOption, ChatTab, conversationKeyOf } from '../../types/chat';
+import { ChatLink } from '../ChatLink';
 import { Tooltip } from '../chat/shared/Tooltip';
 import { getTabIcon } from './TabIcons';
 import { TabTitleInput } from './TabTitleInput';
@@ -102,24 +103,12 @@ export function TabItem({
           </div>
         </div>
       ) : (
-        <button
-          type="button"
+        <ChatLink
+          conversationId={conversationKeyOf(tab)}
           role="tab"
           aria-selected={isActive}
-          onClick={(event) => {
-            if (shouldSuppressClick(tab.id)) {
-              event.preventDefault();
-              return;
-            }
-            onSelectTab(tab.id);
-          }}
+          onClick={() => { if (!shouldSuppressClick(tab.id)) onSelectTab(tab.id); }}
           onDoubleClick={() => onStartRename(tab.id)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              onSelectTab(tab.id);
-            }
-          }}
           onFocus={() => onFocusTab(tab.id)}
           onBlur={() => onBlurTab(tab.id)}
           className={`${contentClassName} cursor-default focus:outline-none`}
@@ -130,7 +119,7 @@ export function TabItem({
               <div className={`w-full truncate text-ide-small relative top-[1px]`}>{tab.title}</div>
             </Tooltip>
           </div>
-        </button>
+        </ChatLink>
       )}
       {hasWarning ? (
         <span className="relative z-10 mx-0.5 h-2 w-2 flex-shrink-0 rounded-full bg-warning" />

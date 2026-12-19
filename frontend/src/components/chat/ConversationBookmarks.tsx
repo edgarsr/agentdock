@@ -1,15 +1,16 @@
-import { memo, useEffect, useState, useSyncExternalStore } from 'react';
+import { memo, useContext, useState, useSyncExternalStore } from 'react';
 import type { ClipboardEvent as ReactClipboardEvent } from 'react';
 import { Copy, EllipsisVertical, FileText, Globe, ImageOff, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { ConversationNotesController } from '../../hooks/useConversationNotes';
 import { useProjectBookmarks } from '../../hooks/useProjectBookmarks';
 import type { ConversationBookmark, Message } from '../../types/chat';
 import { ACPBridge } from '../../utils/bridge';
-import { browserBasePath, browserBaseUrlFrom, chatUrl, formatChatTarget, parseChatLinkTarget } from '../../utils/chatLinks';
+import { chatUrl, formatChatTarget, parseChatLinkTarget } from '../../utils/chatLinks';
 import { localFileHref, parseLocalFileTarget } from '../../utils/linkClicks';
 import { openFile } from '../../utils/openFile';
 import { createBookmarkId, parsePromptTarget, promptBookmarkTitle } from '../../utils/promptBookmarks';
 import { storedImageUrl } from '../../utils/imageUrls';
+import { BrowserBaseUrl } from '../ChatLink';
 import { RowAction, rowButtonClassName, rowFocusClassName, sidebarRowClassName } from '../tabbar/rows';
 import { useTabReordering } from '../tabbar/useTabReordering';
 import { Button } from '../ui/Button';
@@ -80,9 +81,7 @@ export function ConversationBookmarks({
 }) {
   const [form, setForm] = useState<BookmarkFormState | null>(null);
   const projectBasePath = useSyncExternalStore(subscribeProjectBasePath, () => window.__PROJECT_BASE_PATH ?? '');
-  const rawBrowserAddress = useSyncExternalStore(ACPBridge.onBrowserAddress, ACPBridge.getBrowserAddress);
-  useEffect(() => { if (!browserBasePath()) ACPBridge.readBrowserAddress(); }, []);
-  const browserBaseUrl = browserBaseUrlFrom(rawBrowserAddress);
+  const browserBaseUrl = useContext(BrowserBaseUrl);
   const projectBookmarks = useProjectBookmarks();
 
   const resolveChatLink = (value: string) =>
@@ -208,7 +207,7 @@ export function ConversationBookmarks({
         target="_blank"
         rel="noopener noreferrer"
         draggable={false}
-        data-bookmark-link
+        data-managed-link
         onClick={(event) => {
           if (shouldSuppressClick(bookmark.id)) {
             event.preventDefault();

@@ -1,10 +1,9 @@
 import { useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import { Archive, ArchiveRestore, Copy, FileDown, FolderInput, Pencil, SquareTerminal, Trash2 } from 'lucide-react';
 import type { HistorySessionMeta } from '../../types/chat';
 import { ACPBridge } from '../../utils/bridge';
-import { popupMenuItemClassName } from '../ui/PopupMenu';
-import type { PopupMenuAction } from '../ui/PopupMenu';
+import { useChatUrl } from '../ChatLink';
+import { popupMenuActions, popupMenuItemClassName } from '../ui/PopupMenu';
 import { PinIcon } from '../tabbar/TabIcons';
 import { PopupSubmenu, PopupSubmenuOption, PopupSubmenuSeparator } from '../ui/PopupSubmenu';
 import { TabTitleInput } from '../tabbar/TabTitleInput';
@@ -19,31 +18,44 @@ export function historyGroups(historyList: HistorySessionMeta[]): string[] {
 export const existingGroup = (groups: string[], group: string | null) =>
   groups.length > 0 && (group === '' || groups.includes(group ?? '')) ? group : null;
 
-/**
- * `popupMenuActions` items of a chat's row menu in the history and the open chat list: renaming, exporting an open chat
- * (`onExport`), and for a conversation of the history (`item`) pinning, moving to a group, opening in the terminal,
- * copying the path of its stored data (while there is data), archiving or unarchiving, and deleting.
- */
-export function conversationMenuActions(item: HistorySessionMeta | undefined, { groups, canOpenCli, onRename, onExport, exportDisabled, onDelete }: {
+/** Shared by history and open chats. */
+export function ConversationMenuItems({ close, conversationId, item, groups, canOpenCli, onRename, onExport, exportDisabled, onDelete }: {
+  close: () => void;
+  conversationId: string;
+  item?: HistorySessionMeta;
   groups: string[];
   canOpenCli: boolean;
   onRename: () => void;
   onExport?: () => void;
   exportDisabled?: boolean;
   onDelete: () => void;
-}): Array<PopupMenuAction | ((close: () => void) => ReactNode)> {
+}) {
+  const url = useChatUrl(conversationId);
   const rename = { label: 'Rename', icon: <Pencil size={12} aria-hidden="true" />, onClick: onRename };
+  const copyOption = (label: string, text?: string) => text ? (
+    <PopupSubmenuOption label={label} chosen={false} onClick={() => {
+      close();
+      navigator.clipboard.writeText(text).catch(() => {});
+    }} />
+  ) : null;
+  const copyMenu = () => (
+    <PopupSubmenu key="copy" label="Copy" icon={<Copy size={12} aria-hidden="true" />} compact>
+      {copyOption('Chat URL', url)}
+      {copyOption('Chat file path', item?.dataFilePath)}
+      {copyOption('Chat ID', conversationId)}
+    </PopupSubmenu>
+  );
   const exportHtml = onExport ? [{ label: 'Export as HTML', icon: <FileDown size={12} aria-hidden="true" />, disabled: exportDisabled, onClick: onExport }] : [];
-  if (!item) return [rename, ...exportHtml];
-  const { projectPath, conversationId, dataFilePath } = item;
-  return [
+  if (!item) return popupMenuActions([rename, copyMenu, ...exportHtml], true)(close);
+  const { projectPath } = item;
+  return popupMenuActions([
     rename,
     ...(item.pinned ? [] : [{
       label: 'Pin',
       icon: <PinIcon pinned={false} />,
       onClick: () => ACPBridge.updateHistoryConversations(projectPath, [conversationId], { pinned: true }),
     }]),
-    (close: () => void) => (
+    () => (
       <PopupSubmenu key="move-to-group" label="Move to group" icon={<FolderInput size={12} aria-hidden="true" />} compact>
         <GroupOptions items={[item]} groups={groups} onMove={close} />
       </PopupSubmenu>
@@ -53,11 +65,7 @@ export function conversationMenuActions(item: HistorySessionMeta | undefined, { 
       icon: <SquareTerminal size={12} aria-hidden="true" />,
       onClick: () => ACPBridge.openHistoryConversationCli(projectPath, conversationId),
     }] : []),
-    ...(dataFilePath ? [{
-      label: 'Copy path',
-      icon: <Copy size={12} aria-hidden="true" />,
-      onClick: () => { navigator.clipboard.writeText(dataFilePath).catch(() => {}); },
-    }] : []),
+    copyMenu,
     ...exportHtml,
     {
       label: item.archived ? 'Unarchive' : 'Archive',
@@ -65,7 +73,7 @@ export function conversationMenuActions(item: HistorySessionMeta | undefined, { 
       onClick: () => ACPBridge.updateHistoryConversations(projectPath, [conversationId], { archived: !item.archived }),
     },
     ...(item.deletable !== false ? [{ label: 'Delete', icon: <Trash2 size={12} aria-hidden="true" />, onClick: onDelete }] : []),
-  ];
+  ], true)(close);
 }
 
 /**

@@ -16,9 +16,9 @@ export function installLinkClickHandler() {
     const rawHref = anchor.getAttribute('href')?.trim();
     if (!rawHref) return;
 
-    // Bookmark links handle their own click (drag-reorder suppression, IDE file opening, native browser behavior)
+    // Chat and bookmark links handle their own click (drag-reorder suppression, IDE file opening, native browser behavior)
     // and never replace the plugin page.
-    if (anchor.hasAttribute('data-bookmark-link') && anchor.target === '_blank' && /^(?:https?|file):\/\//i.test(rawHref)) {
+    if (anchor.hasAttribute('data-managed-link') && anchor.target === '_blank' && /^(?:https?|file):\/\//i.test(rawHref)) {
       return;
     }
 

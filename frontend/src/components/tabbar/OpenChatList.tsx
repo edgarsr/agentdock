@@ -7,12 +7,13 @@ import { ACPBridge } from '../../utils/bridge';
 import { requestConversationExport, useExportingConversations } from '../../utils/conversationExport';
 import { focusChatOutput } from '../../hooks/useShortcuts';
 import ConfirmationModal from '../ConfirmationModal';
-import { PopupMenu, popupMenuActions } from '../ui/PopupMenu';
+import { ChatLink } from '../ChatLink';
+import { PopupMenu } from '../ui/PopupMenu';
 import { Tooltip } from '../chat/shared/Tooltip';
 import { getTabIcon, PinIcon } from './TabIcons';
 import { TabTitleInput } from './TabTitleInput';
 import { useTabReordering } from './useTabReordering';
-import { conversationMenuActions, historyGroups } from '../history/historyGroups';
+import { ConversationMenuItems, historyGroups } from '../history/historyGroups';
 import { menuRowClassName, rowButtonClassName, rowFocusClassName, RowAction, sidebarRowClassName } from './rows';
 
 export interface OpenChatListProps {
@@ -188,7 +189,8 @@ export function OpenChatList({
                 </div>
               ) : (
                 <>
-                  <button
+                  <ChatLink
+                    conversationId={conversationId}
                     onClick={(event) => {
                       if (shouldSuppressClick(tab.id)) return;
                       onSelectTab(tab.id);
@@ -204,7 +206,7 @@ export function OpenChatList({
                       {getTabIcon(tab, agents)}
                     </span>
                     <span className="min-w-0 flex-1 truncate pr-1 group-reveal:pr-0" onDoubleClick={() => setRenamingTabId(tab.id)}>{tab.title}</span>
-                  </button>
+                  </ChatLink>
                   <PopupMenu
                     renderTrigger={(trigger) => (
                       <RowAction label={`More actions for ${tab.title}`} tooltip="More actions" menu={false}
@@ -213,18 +215,23 @@ export function OpenChatList({
                       </RowAction>
                     )}
                   >
-                    {popupMenuActions(conversationMenuActions(historyItem, {
-                      groups,
-                      canOpenCli,
-                      onRename: () => setRenamingTabId(tab.id),
-                      onExport: tab.closed ? undefined : () => requestConversationExport(tab.conversationId, tab.title),
-                      exportDisabled: isExporting,
-                      onDelete: () => historyItem && setPendingDeleteChat({
-                        conversationId,
-                        projectPath: historyItem.projectPath,
-                        open: !tab.closed,
-                      }),
-                    }), true)}
+                    {(close) => (
+                      <ConversationMenuItems
+                        close={close}
+                        conversationId={conversationId}
+                        item={historyItem}
+                        groups={groups}
+                        canOpenCli={canOpenCli}
+                        onRename={() => setRenamingTabId(tab.id)}
+                        onExport={tab.closed ? undefined : () => requestConversationExport(tab.conversationId, tab.title)}
+                        exportDisabled={isExporting}
+                        onDelete={() => historyItem && setPendingDeleteChat({
+                          conversationId,
+                          projectPath: historyItem.projectPath,
+                          open: !tab.closed,
+                        })}
+                      />
+                    )}
                   </PopupMenu>
                   {tab.closed ? null : (
                     <RowAction label={`Close ${tab.title}`} tooltip="Close" menu={!sidebar} placement={tooltipPlacement}

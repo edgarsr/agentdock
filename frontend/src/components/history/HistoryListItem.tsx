@@ -1,10 +1,10 @@
-import type * as React from 'react';
 import { useState } from 'react';
 import { EllipsisVertical, Pin } from 'lucide-react';
 import { ACPBridge } from '../../utils/bridge';
 import type { AgentOption, HistorySessionMeta, TabUiFlags } from '../../types/chat';
+import { ChatLink } from '../ChatLink';
 import { Checkbox } from '../ui/Checkbox';
-import { PopupMenu, popupMenuActions } from '../ui/PopupMenu';
+import { PopupMenu } from '../ui/PopupMenu';
 import { ChatStatusIndicator } from '../tabbar/OpenChatList';
 import { Tooltip } from '../chat/shared/Tooltip';
 import { SectionRowButton, sectionRowButtonClassName } from '../ui/SectionList';
@@ -13,19 +13,8 @@ import { getAgentIcon } from '../tabbar/TabIcons';
 import { searchPattern } from '../chat/ChatSearch';
 import { HighlightedText } from './HighlightedText';
 import { HistoryNotesIndicator } from './HistoryNotesIndicator';
-import { conversationMenuActions } from './historyGroups';
+import { ConversationMenuItems } from './historyGroups';
 import { getItemAgents } from './useHistoryPanelController';
-
-function handleHistoryRowKeyDown(
-  event: React.KeyboardEvent<HTMLDivElement>,
-  disabled: boolean,
-  onActivate: () => void
-) {
-  if (disabled || (event.key !== 'Enter' && event.key !== ' ')) return;
-  event.preventDefault();
-  event.stopPropagation();
-  onActivate();
-}
 
 interface HistoryListItemProps {
   item: HistorySessionMeta;
@@ -89,13 +78,11 @@ export function HistoryListItem({
   return (
     <div className="group relative border-b border-border last:border-b-0">
       <div className="min-h-[56px] flex items-center gap-3 py-1">
-        <div
-          role="button"
-          tabIndex={isEditing ? -1 : 0}
-          className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] content-center gap-x-2 pt-0.5 pb-1.5 cursor-pointer rounded-[4px]
+        <ChatLink
+          conversationId={conversationId}
+          className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] content-center gap-x-2 pt-0.5 pb-1.5 text-left cursor-pointer rounded-[4px]
             focus-visible:shadow-[0_0_0_1px_var(--ide-Button-default-focusColor)] focus-visible:outline-none"
-          onClick={() => { if (!isEditing) activate(); }}
-          onKeyDown={(event) => handleHistoryRowKeyDown(event, isEditing, activate)}
+          onClick={isEditing ? undefined : activate}
         >
           {/* The current agent before the title; the previous ones lead the details below it. */}
           <span className="flex self-center pt-0.5 pb-1 opacity-80">{getAgentIcon(item.adapterName, agents)}</span>
@@ -151,7 +138,7 @@ export function HistoryListItem({
             </div>
           ) : null}
           {deleteError ? <div className="col-start-2 mt-1 text-xs text-error">{deleteError}</div> : null}
-        </div>
+        </ChatLink>
 
         <div className="flex shrink-0 items-center self-stretch relative ml-2" onClick={(e) => e.stopPropagation()}>
           {item.pinned ? (
@@ -179,12 +166,17 @@ export function HistoryListItem({
               </Tooltip>
             )}
           >
-            {popupMenuActions(conversationMenuActions(item, {
-              groups,
-              canOpenCli,
-              onRename: () => onEditingChange(true),
-              onDelete: () => onOpenDeleteConfirmation([item]),
-            }), true)}
+            {(close) => (
+              <ConversationMenuItems
+                close={close}
+                conversationId={conversationId}
+                item={item}
+                groups={groups}
+                canOpenCli={canOpenCli}
+                onRename={() => onEditingChange(true)}
+                onDelete={() => onOpenDeleteConfirmation([item])}
+              />
+            )}
           </PopupMenu>
 
           {isSelecting ? (
