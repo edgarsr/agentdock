@@ -213,9 +213,12 @@ internal object BridgeScripts {
                 fetch('takeover?' + query, { method: 'POST' }).then(function() { location.reload(); });
             };
             window.__reloadUi = function() { location.reload(); };
-            // Saving the page in Chromium aborts the EventSource stream and drops the connection.
+            // Saving the page in Chromium aborts the EventSource stream and drops the connection. Blurring instead
+            // saves what is being edited, such as chat notes, which save on blur.
             window.addEventListener('keydown', function(e) {
-                if (e.ctrlKey !== e.metaKey && !e.altKey && !e.shiftKey && (e.keyCode === 83 || e.key === 's' || e.key === 'S')) e.preventDefault();
+                if (e.ctrlKey === e.metaKey || e.altKey || e.shiftKey || (e.keyCode !== 83 && e.key !== 's' && e.key !== 'S')) return;
+                e.preventDefault();
+                if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
             });
             document.addEventListener('visibilitychange', function() {
                 window.dispatchEvent(new CustomEvent('agent-dock-ui-visibility', { detail: !document.hidden }));
