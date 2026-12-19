@@ -56,7 +56,7 @@ interface SectionListRowProps {
   /** Buttons before Edit and Delete. */
   actions?: ReactNode;
   onEdit: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
 }
 
 /** Item of a section list: the checkbox and buttons are centered on the name and description. */
@@ -81,9 +81,11 @@ export function SectionListRow({ name, description, error, enabled, onToggle, ac
           <SectionRowButton label="Edit" onClick={onEdit} aria-label={`Edit ${name}`}>
             <Pencil size={13} />
           </SectionRowButton>
-          <SectionRowButton label="Delete" onClick={onDelete} aria-label={`Delete ${name}`}>
-            <Trash2 size={13} />
-          </SectionRowButton>
+          {onDelete ? (
+            <SectionRowButton label="Delete" onClick={onDelete} aria-label={`Delete ${name}`}>
+              <Trash2 size={13} />
+            </SectionRowButton>
+          ) : null}
         </div>
       </div>
       {/* Errors are shown in full: wrapped over as many lines as needed, with scrolling only as a guard against

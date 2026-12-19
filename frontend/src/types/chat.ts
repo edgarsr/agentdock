@@ -633,6 +633,7 @@ export interface ShortcutSettings {
 
 export interface BuiltInMcpSettings {
   enabled: boolean;
+  disabledTools: string[];
 }
 
 export interface GlobalSettings {

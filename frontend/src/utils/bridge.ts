@@ -66,6 +66,7 @@ import {
 
 let bridgeRequestCounter = 0;
 let latestGlobalSettings: GlobalSettingsPayload | undefined;
+let latestMcpServers: McpServerConfig[] | undefined;
 let latestProjectBookmarks: ConversationBookmark[] = [];
 let projectBookmarksLoaded = false;
 let projectBookmarksSavedLocally = false;
@@ -338,6 +339,7 @@ export const ACPBridge = {
     };
 
     window.__onMcpServers = (servers) => {
+      if (Array.isArray(servers)) latestMcpServers = servers as McpServerConfig[];
       window.dispatchEvent(new CustomEvent(EVENT_NAMES.MCP_SERVERS, { detail: { servers } }));
     };
 
@@ -746,7 +748,10 @@ export const ACPBridge = {
     window.__loadMcpServers?.();
   },
 
+  getMcpServersSnapshot: () => latestMcpServers,
+
   saveMcpServers: (servers: McpServerConfig[]) => {
+    latestMcpServers = servers;
     window.__saveMcpServers?.(JSON.stringify(servers));
   },
 

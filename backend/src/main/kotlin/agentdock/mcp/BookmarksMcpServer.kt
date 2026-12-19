@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -184,7 +185,9 @@ internal class BookmarksMcpServer : Disposable {
         val response = when (method) {
             "initialize" -> jsonRpcResult(id, buildInitializeResult(params))
             "ping" -> jsonRpcResult(id, buildJsonObject {})
-            "tools/list" -> jsonRpcResult(id, buildJsonObject { put("tools", TOOL_DEFINITIONS) })
+            "tools/list" -> jsonRpcResult(id, buildJsonObject {
+                put("tools", JsonArray(enabledTools(GlobalSettingsStore.load())))
+            })
             "tools/call" -> jsonRpcResult(id, handleToolCall(binding, params))
             else -> jsonRpcError(id, -32601, "Method not found: $method")
         }
@@ -212,12 +215,14 @@ internal class BookmarksMcpServer : Disposable {
     private fun handleToolCall(binding: SessionBinding, params: JsonObject?): JsonObject {
         val name = params?.get("name").stringOrNull().orEmpty()
         val args = params?.get("arguments") as? JsonObject ?: buildJsonObject {}
-        val result = when (name) {
-            "list_bookmarks" -> listBookmarks(binding)
-            "add_bookmark" -> addBookmark(binding, args)
-            "add_image_bookmark" -> addImageBookmark(binding, args)
-            "update_bookmark" -> updateBookmark(binding, args)
-            "remove_bookmark" -> removeBookmark(binding, args)
+        val result = when {
+            name !in TOOL_NAMES -> ToolResult("Unknown tool: $name", isError = true)
+            !isToolEnabled(name, GlobalSettingsStore.load()) -> ToolResult("Tool is disabled: $name", isError = true)
+            name == "list_bookmarks" -> listBookmarks(binding)
+            name == "add_bookmark" -> addBookmark(binding, args)
+            name == "add_image_bookmark" -> addImageBookmark(binding, args)
+            name == "update_bookmark" -> updateBookmark(binding, args)
+            name == "remove_bookmark" -> removeBookmark(binding, args)
             else -> ToolResult("Unknown tool: $name", isError = true)
         }
         return buildJsonObject {
@@ -374,8 +379,6 @@ internal class BookmarksMcpServer : Disposable {
         }
     }
 
-    private fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
-
     private fun jsonRpcResult(id: JsonElement, result: JsonObject): JsonObject = buildJsonObject {
         put("jsonrpc", "2.0")
         put("id", id)
@@ -435,7 +438,7 @@ internal class BookmarksMcpServer : Disposable {
                 ".catch(e=>{try{const m=JSON.parse(s);if(m.id!==undefined)process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:String(e)}})+'\\n')}catch{}})}});" +
                 "process.stdin.on('end',()=>q.finally(()=>process.exit(0)))"
 
-        private val TOOL_DEFINITIONS: JsonElement = Json.parseToJsonElement(
+        private val TOOL_DEFINITIONS: List<JsonObject> = Json.parseToJsonElement(
             """
             [
               {
@@ -495,10 +498,22 @@ internal class BookmarksMcpServer : Disposable {
               }
             ]
             """.trimIndent()
-        )
+        ).jsonArray.map { it.jsonObject }
+
+        private val TOOL_NAMES: Set<String> = TOOL_DEFINITIONS.mapNotNull { it["name"].stringOrNull() }.toSet()
+
+        private fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+        private fun enabledTools(settings: GlobalSettings): List<JsonObject> {
+            val disabled = settings.builtInMcp.disabledTools.toSet()
+            return TOOL_DEFINITIONS.filter { it["name"].stringOrNull() !in disabled }
+        }
+
+        private fun isToolEnabled(name: String, settings: GlobalSettings): Boolean =
+            settings.builtInMcp.enabled && name !in settings.builtInMcp.disabledTools
 
         fun isEnabled(settings: GlobalSettings): Boolean =
-            settings.notesPanelEnabled && settings.builtInMcp.enabled
+            settings.builtInMcp.enabled && enabledTools(settings).isNotEmpty()
 
         fun getInstance(): BookmarksMcpServer =
             ApplicationManager.getApplication().getService(BookmarksMcpServer::class.java)

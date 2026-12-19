@@ -1,14 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Network, PlugZap } from 'lucide-react';
+import { Loader2, PlugZap } from 'lucide-react';
+import { BuiltInMcpSettings } from '../types/chat';
 import { McpServerConfig, McpStatusUpdate, McpTransport } from '../types/mcp';
 import { ACPBridge } from '../utils/bridge';
 import { parseLines, parsePairs } from '../utils/lines';
 import { Button } from './ui/Button';
-import { SectionEmptyState, SectionListRow, SectionRowButton, StatusLine } from './ui/SectionList';
+import { SectionListRow, SectionRowButton, StatusLine } from './ui/SectionList';
 import { SectionPage } from './ui/SectionPage';
+import { SettingsCheckbox } from './settings/SettingsLayout';
 import ConfirmationModal from './ConfirmationModal';
 import { DropdownSelect } from './ui/DropdownSelect';
 import { FormDialog } from './ui/FormDialog';
+
+const BUILT_IN_MCP_NAME = 'agent-dock';
+
+const BUILT_IN_MCP_TOOLS: ReadonlyArray<{ name: string; description: string }> = [
+  { name: 'list_bookmarks', description: 'List project and chat bookmarks' },
+  { name: 'add_bookmark', description: 'Add a URL, file, prompt, or chat bookmark' },
+  { name: 'add_image_bookmark', description: 'Add a local image as a bookmark' },
+  { name: 'update_bookmark', description: 'Edit an existing bookmark' },
+  { name: 'remove_bookmark', description: 'Remove a bookmark from the chat' },
+];
+
+function normalizeBuiltInMcp(settings?: Partial<BuiltInMcpSettings>): BuiltInMcpSettings {
+  return {
+    enabled: Boolean(settings?.enabled),
+    disabledTools: Array.isArray(settings?.disabledTools)
+      ? settings.disabledTools.filter((item): item is string => typeof item === 'string')
+      : [],
+  };
+}
 
 interface FormState {
   name: string;
@@ -74,20 +95,31 @@ function retainStatuses(
 }
 
 export function McpServersView() {
-  const [servers, setServers] = useState<McpServerConfig[]>([]);
+  const [builtInMcp, setBuiltInMcp] = useState<BuiltInMcpSettings>(() =>
+    normalizeBuiltInMcp(ACPBridge.getGlobalSettingsSnapshot()?.settings?.builtInMcp)
+  );
+  const [builtInDisabledDraft, setBuiltInDisabledDraft] = useState<Set<string> | null>(null);
+  const [servers, setServers] = useState<McpServerConfig[]>(() => ACPBridge.getMcpServersSnapshot() ?? []);
+  const [serversLoaded, setServersLoaded] = useState(() => ACPBridge.getMcpServersSnapshot() !== undefined);
   const [statusMap, setStatusMap] = useState<Record<string, McpStatusUpdate>>({});
-  const statusSignaturesRef = useRef<Record<string, string>>({});
+  const statusSignaturesRef = useRef<Record<string, string>>(
+    buildStatusSignatures(ACPBridge.getMcpServersSnapshot() ?? [])
+  );
   const [form, setForm] = useState<FormState | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<McpServerConfig | null>(null);
 
   useEffect(() => {
+    const cleanupGlobalSettings = ACPBridge.onGlobalSettings(e => {
+      setBuiltInMcp(normalizeBuiltInMcp(e.detail?.payload?.settings?.builtInMcp));
+    });
     const cleanupServers = ACPBridge.onMcpServers(e => {
       const nextServers = e.detail.servers;
       const nextSignatures = buildStatusSignatures(nextServers);
       setStatusMap(prev => retainStatuses(prev, statusSignaturesRef.current, nextSignatures));
       statusSignaturesRef.current = nextSignatures;
       setServers(nextServers);
+      setServersLoaded(true);
     });
     const cleanupStatus = ACPBridge.onMcpStatus(e => {
       const update = e.detail.update;
@@ -100,9 +132,20 @@ export function McpServersView() {
         return { ...prev, [update.id]: update };
       });
     });
-    ACPBridge.loadMcpServers();
-    return () => { cleanupServers(); cleanupStatus(); };
+    if (window.__loadMcpServers) {
+      ACPBridge.loadMcpServers();
+    } else {
+      setServersLoaded(true);
+    }
+    return () => { cleanupGlobalSettings(); cleanupServers(); cleanupStatus(); };
   }, []);
+
+  const saveBuiltInMcp = (next: BuiltInMcpSettings) => {
+    setBuiltInMcp(next);
+    ACPBridge.saveGlobalSettings({ builtInMcp: next });
+  };
+
+  const enabledBuiltInToolCount = BUILT_IN_MCP_TOOLS.filter(t => !builtInMcp.disabledTools.includes(t.name)).length;
 
   const save = (updated: McpServerConfig[]) => {
     const nextSignatures = buildStatusSignatures(updated);
@@ -144,47 +187,106 @@ export function McpServersView() {
   return (
     <div className="flex min-h-0 flex-col bg-background text-foreground text-ide-small">
       <SectionPage onAdd={openAdd}>
-        {servers.length === 0 && (
-          <SectionEmptyState icon={Network} title="No MCP servers configured">
-            MCP servers provide access to external tools and resources for AI agents.
-          </SectionEmptyState>
-        )}
-
-        {servers.map(s => {
-          const statusUpdate = statusMap[s.id];
-          const status = statusUpdate?.status ?? 'unknown';
-          return (
+        {serversLoaded ? (
+          <>
             <SectionListRow
-              key={s.id}
-              name={s.name}
+              name={BUILT_IN_MCP_NAME}
               description={(
-                <StatusLine text={s.transport.toUpperCase()} status={status === 'unknown' ? undefined : status} />
+                <StatusLine text={`HTTP / STDIO · ${enabledBuiltInToolCount}/${BUILT_IN_MCP_TOOLS.length} tools`} />
               )}
-              error={status === 'error' ? statusUpdate?.message : undefined}
-              enabled={s.enabled}
-              onToggle={() => toggle(s.id)}
-              actions={(
-                <SectionRowButton
-                  label={status === 'loading' ? 'Cancel check' : 'Test connection'}
-                  aria-label={status === 'loading' ? `Cancel check for ${s.name}` : `Test connection for ${s.name}`}
-                  onClick={() => {
-                    if (status !== 'loading') {
-                      ACPBridge.checkMcpStatus(s.id);
-                      return;
-                    }
-                    setStatusMap(prev => ({ ...prev, [s.id]: { ...prev[s.id], status: 'unknown', message: undefined } }));
-                    ACPBridge.cancelMcpStatus(s.id);
-                  }}
-                >
-                  {status === 'loading' ? <Loader2 size={13} className="animate-spin" /> : <PlugZap size={13} />}
-                </SectionRowButton>
-              )}
-              onEdit={() => openEdit(s)}
-              onDelete={() => setDeleteTarget(s)}
+              enabled={builtInMcp.enabled}
+              onToggle={() => saveBuiltInMcp({ ...builtInMcp, enabled: !builtInMcp.enabled })}
+              onEdit={() => setBuiltInDisabledDraft(new Set(builtInMcp.disabledTools))}
             />
-          );
-        })}
+
+            {servers.map(s => {
+              const statusUpdate = statusMap[s.id];
+              const status = statusUpdate?.status ?? 'unknown';
+              return (
+                <SectionListRow
+                  key={s.id}
+                  name={s.name}
+                  description={(
+                    <StatusLine text={s.transport.toUpperCase()} status={status === 'unknown' ? undefined : status} />
+                  )}
+                  error={status === 'error' ? statusUpdate?.message : undefined}
+                  enabled={s.enabled}
+                  onToggle={() => toggle(s.id)}
+                  actions={(
+                    <SectionRowButton
+                      label={status === 'loading' ? 'Cancel check' : 'Test connection'}
+                      aria-label={status === 'loading' ? `Cancel check for ${s.name}` : `Test connection for ${s.name}`}
+                      onClick={() => {
+                        if (status !== 'loading') {
+                          ACPBridge.checkMcpStatus(s.id);
+                          return;
+                        }
+                        setStatusMap(prev => ({ ...prev, [s.id]: { ...prev[s.id], status: 'unknown', message: undefined } }));
+                        ACPBridge.cancelMcpStatus(s.id);
+                      }}
+                    >
+                      {status === 'loading' ? <Loader2 size={13} className="animate-spin" /> : <PlugZap size={13} />}
+                    </SectionRowButton>
+                  )}
+                  onEdit={() => openEdit(s)}
+                  onDelete={() => setDeleteTarget(s)}
+                />
+              );
+            })}
+          </>
+        ) : null}
       </SectionPage>
+
+      <FormDialog
+        isOpen={builtInDisabledDraft !== null}
+        title={`Edit ${BUILT_IN_MCP_NAME}`}
+        onClose={() => setBuiltInDisabledDraft(null)}
+        footer={(
+          <>
+            <Button
+              onClick={() => {
+                if (!builtInDisabledDraft) return;
+                const disabledTools = BUILT_IN_MCP_TOOLS
+                  .map(tool => tool.name)
+                  .filter(name => builtInDisabledDraft.has(name));
+                saveBuiltInMcp({ ...builtInMcp, disabledTools });
+                setBuiltInDisabledDraft(null);
+              }}
+              variant="primary"
+            >
+              Save
+            </Button>
+            <Button onClick={() => setBuiltInDisabledDraft(null)} variant="secondary">Cancel</Button>
+          </>
+        )}
+      >
+        {builtInDisabledDraft ? (
+          <div className="flex flex-col gap-3">
+            {BUILT_IN_MCP_TOOLS.map(tool => {
+              const enabled = !builtInDisabledDraft.has(tool.name);
+              const toggleTool = () => {
+                setBuiltInDisabledDraft(prev => {
+                  if (!prev) return prev;
+                  const next = new Set(prev);
+                  if (next.has(tool.name)) next.delete(tool.name);
+                  else next.add(tool.name);
+                  return next;
+                });
+              };
+              return (
+                <SettingsCheckbox
+                  key={tool.name}
+                  title={tool.name}
+                  description={tool.description}
+                  checked={enabled}
+                  onToggle={toggleTool}
+                  ariaLabel={`${enabled ? 'Disable' : 'Enable'} ${tool.name}`}
+                />
+              );
+            })}
+          </div>
+        ) : null}
+      </FormDialog>
 
       <FormDialog
         isOpen={form !== null}

@@ -106,7 +106,10 @@ function normalizeGlobalSettings(payload: Partial<GlobalSettingsPayload> | undef
       systemInstructionsEnabled: payload?.settings?.systemInstructionsEnabled ?? false,
       notesPanelEnabled: payload?.settings?.notesPanelEnabled ?? true,
       builtInMcp: {
-        enabled: payload?.settings?.builtInMcp?.enabled ?? false
+        enabled: payload?.settings?.builtInMcp?.enabled ?? false,
+        disabledTools: Array.isArray(payload?.settings?.builtInMcp?.disabledTools)
+          ? payload.settings.builtInMcp.disabledTools.filter((item): item is string => typeof item === 'string')
+          : []
       },
       quotaWidgetEnabled: payload?.settings?.quotaWidgetEnabled ?? false,
       openInEditor: payload?.settings?.openInEditor ?? true,
@@ -449,23 +452,6 @@ export function SettingsView({ section }: { section: SettingsSectionType }) {
                 onToggle={() => updateGlobalSettings({ notesPanelEnabled: !globalSettings.settings.notesPanelEnabled })}
                 ariaLabel='Enable Bookmarks and Notes Panel'
               />
-
-              {globalSettings.settings.notesPanelEnabled && (
-                <SettingsCheckbox
-                  title='Enable Bookmarks MCP Server'
-                  description='Allow agents to manage bookmarks and images in the panel'
-                  checked={globalSettings.settings.builtInMcp.enabled}
-                  onToggle={() =>
-                    updateGlobalSettings({
-                      builtInMcp: {
-                        ...globalSettings.settings.builtInMcp,
-                        enabled: !globalSettings.settings.builtInMcp.enabled
-                      }
-                    })
-                  }
-                  ariaLabel='Enable Bookmarks MCP Server'
-                />
-              )}
 
               <SettingsCheckbox
                 title='Audio Notifications'

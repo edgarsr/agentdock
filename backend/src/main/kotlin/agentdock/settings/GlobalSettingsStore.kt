@@ -68,6 +68,9 @@ object GlobalSettingsStore {
                 ?: Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(12).also(SecureRandom()::nextBytes)),
             shortcuts = normalizeShortcuts(settings.shortcuts),
             audioTranscription = normalizeAudioTranscriptionSettings(settings.audioTranscription),
+            builtInMcp = settings.builtInMcp.copy(
+                disabledTools = settings.builtInMcp.disabledTools.map(String::trim).filter(String::isNotEmpty).distinct()
+            ),
             gitCommitGeneration = settings.gitCommitGeneration.copy(
                 adapterId = settings.gitCommitGeneration.adapterId.trim(),
                 modelId = settings.gitCommitGeneration.modelId.trim(),

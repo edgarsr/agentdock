@@ -121,7 +121,8 @@ data class ShortcutSettings(
 
 @Serializable
 data class BuiltInMcpSettings(
-    val enabled: Boolean = false
+    val enabled: Boolean = false,
+    val disabledTools: List<String> = emptyList()
 )
 
 @Serializable
