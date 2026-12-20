@@ -1,6 +1,6 @@
 package agentdock.acp
 
-import agentdock.mcp.BookmarksMcpServer
+import agentdock.mcp.BuiltInMcpServer
 import agentdock.mcp.McpConfigStore
 import agentdock.mcp.McpServerConfig
 import com.agentclientprotocol.model.EnvVariable
@@ -14,7 +14,7 @@ internal fun buildMcpServers(
     supportsHttp: Boolean
 ): List<McpServer> = buildList {
     addAll(McpConfigStore.loadEnabled().mapNotNull { it.toSdkMcpServer() })
-    BookmarksMcpServer.getInstance().registerSession(project, conversationId, supportsHttp)?.let(::add)
+    BuiltInMcpServer.getInstance().registerSession(project, conversationId, supportsHttp)?.let(::add)
 }
 
 private fun McpServerConfig.toSdkMcpServer(): McpServer? = when (transport) {

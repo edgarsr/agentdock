@@ -207,7 +207,7 @@ function buildBlocks(chunk: ContentChunk): RichContentBlock[] {
     case 'image':
       return [{ type: 'image', data: chunk.data!, mimeType: chunk.mimeType!, isInline: chunk.isInline, storedImage: chunk.storedImage } as any];
     case 'html':
-      return chunk.path ? [{ type: 'html', path: chunk.path, title: chunk.text }] : [];
+      return chunk.path ? [{ type: 'html', path: chunk.path }] : [];
     case 'audio':
       return [{ type: 'audio', data: chunk.data!, mimeType: chunk.mimeType! } as any];
     case 'video':

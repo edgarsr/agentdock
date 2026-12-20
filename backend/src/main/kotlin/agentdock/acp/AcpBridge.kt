@@ -13,8 +13,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 
-internal data class PendingHtmlPreview(val path: String, val title: String?)
-
 internal class HistoryLoadMutexEntry {
     val mutex = Mutex()
     var references = 0
@@ -74,7 +72,7 @@ class AcpBridge(
     // Tool calls whose output is never truncated; updates often omit the kind that identifies them.
     internal val fullOutputToolCallKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
     internal val emittedTodoPlanKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    internal val pendingHtmlPreviews = ConcurrentHashMap<String, MutableList<PendingHtmlPreview>>()
+    internal val pendingHtmlPreviews = ConcurrentHashMap<String, MutableList<String>>()
 
     internal val cli = AcpBridgeCli(service.project, host::openTerminal)
 
@@ -88,9 +86,9 @@ class AcpBridge(
             activeByProject.remove(project, bridge)
         }
 
-        internal fun emitHtmlPreview(project: Project, chatId: String, path: String, title: String?) {
+        internal fun emitHtmlPreview(project: Project, chatId: String, path: String) {
             if (project.isDisposed) return
-            activeByProject[project]?.emitHtmlPreview(chatId, path, title)
+            activeByProject[project]?.emitHtmlPreview(chatId, path)
         }
     }
 

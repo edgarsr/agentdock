@@ -4,12 +4,17 @@ import agentdock.acp.AcpAdapterPaths
 import agentdock.utils.atomicWriteText
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 
 internal object HistoryStorage {
     private val conversationIdPattern = Regex("[A-Za-z0-9_-]{1,256}")
 
     /** Sync deletes ephemeral sessions in parallel; without this each read-modify-write overwrote the others' removals. */
     private val ephemeralSessionsLock = Any()
+    private val migrationLock = Any()
+    private val migratedProjects = ConcurrentHashMap.newKeySet<String>()
 
     private data class StoredProjectIndex(
         val text: String,
@@ -35,8 +40,11 @@ internal object HistoryStorage {
             .ifBlank { "project" }
     }
 
-    fun projectConversationsDir(projectPath: String): File {
-        return File(projectIndexFile(projectPath).parentFile, "conversations")
+    fun projectChatsDir(projectPath: String): File {
+        val projectDir = projectIndexFile(projectPath).parentFile
+        val chatsDir = File(projectDir, CHATS_DIR_NAME)
+        migrateLegacyConversationsIfNeeded(projectDir, chatsDir)
+        return chatsDir
     }
 
     fun ephemeralSessionsFile(projectPath: String): File {
@@ -47,44 +55,116 @@ internal object HistoryStorage {
         return File(projectIndexFile(projectPath).parentFile, "bookmarks.json")
     }
 
-    fun ensureProjectConversationsDir(projectPath: String): File {
-        val dir = projectConversationsDir(projectPath)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        return dir
+    fun chatDir(projectPath: String, conversationId: String): File {
+        val safeConversationId = requireSafeConversationId(conversationId)
+        return File(projectChatsDir(projectPath), safeConversationId)
     }
 
     fun conversationDataFile(projectPath: String, conversationId: String): File {
-        val safeConversationId = requireSafeConversationId(conversationId)
-        return File(ensureProjectConversationsDir(projectPath), "$safeConversationId.json")
+        return File(chatDir(projectPath, conversationId), CHAT_DATA_FILE_NAME)
     }
 
     fun conversationTranscriptFile(projectPath: String, conversationId: String): File {
-        val safeConversationId = requireSafeConversationId(conversationId)
-        return File(ensureProjectConversationsDir(projectPath), "$safeConversationId.transcript.txt")
+        return File(chatDir(projectPath, conversationId), CHAT_TRANSCRIPT_FILE_NAME)
     }
 
     /** The conversation's user and assistant text, one message per line, which the history search reads. */
     fun conversationSearchTextFile(projectPath: String, conversationId: String): File {
-        val safeConversationId = requireSafeConversationId(conversationId)
-        return File(ensureProjectConversationsDir(projectPath), "$safeConversationId.search.txt")
+        return File(chatDir(projectPath, conversationId), CHAT_SEARCH_FILE_NAME)
     }
 
     /** The images of the conversation's tool calls, which its data file refers to; see [HistoryImageStore]. */
     fun conversationImagesDir(projectPath: String, conversationId: String): File {
-        val safeConversationId = requireSafeConversationId(conversationId)
-        return File(ensureProjectConversationsDir(projectPath), "$safeConversationId$CONVERSATION_IMAGES_DIR_SUFFIX")
+        return File(chatDir(projectPath, conversationId), CHAT_IMAGES_DIR_NAME)
+    }
+
+    /** HTML previews stored for the chat by the built-in MCP server. */
+    fun conversationPreviewsDir(projectPath: String, conversationId: String): File {
+        return File(chatDir(projectPath, conversationId), CHAT_PREVIEWS_DIR_NAME)
     }
 
     /** Per-conversation user notes and bookmarks. */
     fun conversationNotesFile(projectPath: String, conversationId: String): File {
-        val safeConversationId = requireSafeConversationId(conversationId)
-        return File(ensureProjectConversationsDir(projectPath), "$safeConversationId$CONVERSATION_NOTES_FILE_SUFFIX")
+        return File(chatDir(projectPath, conversationId), CHAT_NOTES_FILE_NAME)
     }
 
-    const val CONVERSATION_IMAGES_DIR_SUFFIX = ".images"
-    const val CONVERSATION_NOTES_FILE_SUFFIX = ".notes.json"
+    private const val CHATS_DIR_NAME = "chats"
+    private const val CHATS_STAGING_DIR_NAME = "chats.migrating"
+    private const val LEGACY_CONVERSATIONS_DIR_NAME = "conversations"
+    const val CHAT_DATA_FILE_NAME = "chat.json"
+    const val CHAT_NOTES_FILE_NAME = "notes.json"
+    const val CHAT_SEARCH_FILE_NAME = "search.txt"
+    const val CHAT_TRANSCRIPT_FILE_NAME = "transcript.txt"
+    const val CHAT_IMAGES_DIR_NAME = "images"
+    const val CHAT_PREVIEWS_DIR_NAME = "previews"
+
+    private fun migrateLegacyConversationsIfNeeded(projectDir: File, chatsDir: File) {
+        val key = projectDir.absolutePath
+        if (key in migratedProjects) return
+        synchronized(migrationLock) {
+            if (key in migratedProjects) return
+            if (chatsDir.exists()) {
+                migratedProjects.add(key)
+                return
+            }
+            val legacyDir = File(projectDir, LEGACY_CONVERSATIONS_DIR_NAME)
+            val stagingDir = File(projectDir, CHATS_STAGING_DIR_NAME)
+            if (!legacyDir.isDirectory && !stagingDir.isDirectory) {
+                return
+            }
+            if (legacyDir.isDirectory) {
+                legacyDir.listFiles()?.forEach { entry ->
+                    val (chatId, targetName) = parseLegacyEntry(entry) ?: return@forEach
+                    val target = File(File(stagingDir, chatId), targetName)
+                    if (!target.exists()) {
+                        moveLegacyEntry(entry, target)
+                    }
+                }
+                if (legacyDir.list()?.isEmpty() == true) {
+                    runCatching { legacyDir.delete() }
+                }
+            }
+            if (stagingDir.isDirectory) {
+                moveLegacyEntry(stagingDir, chatsDir)
+            }
+            if (chatsDir.exists()) {
+                migratedProjects.add(key)
+            }
+        }
+    }
+
+    private fun parseLegacyEntry(entry: File): Pair<String, String>? {
+        val name = entry.name
+        val pair = when {
+            entry.isDirectory && name.endsWith(".images") ->
+                name.removeSuffix(".images") to CHAT_IMAGES_DIR_NAME
+            !entry.isFile -> return null
+            name.endsWith(".notes.json") ->
+                name.removeSuffix(".notes.json") to CHAT_NOTES_FILE_NAME
+            name.endsWith(".transcript.txt") ->
+                name.removeSuffix(".transcript.txt") to CHAT_TRANSCRIPT_FILE_NAME
+            name.endsWith(".search.txt") ->
+                name.removeSuffix(".search.txt") to CHAT_SEARCH_FILE_NAME
+            name.endsWith(".json") ->
+                name.removeSuffix(".json") to CHAT_DATA_FILE_NAME
+            else -> return null
+        }
+        return pair.takeIf { conversationIdPattern.matches(it.first) }
+    }
+
+    private fun moveLegacyEntry(source: File, target: File) {
+        runCatching {
+            target.parentFile?.mkdirs()
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }.onFailure {
+            runCatching {
+                target.parentFile?.mkdirs()
+                if (source.copyRecursively(target, overwrite = false)) {
+                    source.deleteRecursively()
+                }
+            }
+        }
+    }
 
     internal fun requireSafeConversationId(conversationId: String): String {
         val clean = conversationId.trim()

@@ -2,7 +2,7 @@ package agentdock.settings
 
 import agentdock.acp.AcpQuotaService
 import agentdock.bridge.BridgeHost
-import agentdock.mcp.BookmarksMcpServer
+import agentdock.mcp.BuiltInMcpServer
 import agentdock.utils.jsCallback
 import agentdock.utils.jsStringLiteral
 import com.intellij.openapi.project.ProjectManager
@@ -45,7 +45,7 @@ class SettingsBridge(
                             .filterNot { it.isDisposed }
                             .forEach { project -> runCatching { pushGlobalSettings(BridgeHost.getInstance(project), saved) } }
                         AcpQuotaService.getInstance().onQuotaWidgetEnabledChanged(saved.quotaWidgetEnabled)
-                        if (!BookmarksMcpServer.isEnabled(saved)) BookmarksMcpServer.getInstance().stop()
+                        if (!BuiltInMcpServer.isEnabled(saved)) BuiltInMcpServer.getInstance().stop()
                     }
                 }
             }

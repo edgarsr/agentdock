@@ -195,7 +195,9 @@ internal object HistoryReplayStore {
     }
 
     fun deleteConversationNotes(projectPath: String, conversationId: String): Boolean {
-        return deleteHistoryFileIfExists(HistoryStorage.conversationNotesFile(projectPath, conversationId))
+        val deleted = deleteHistoryFileIfExists(HistoryStorage.conversationNotesFile(projectPath, conversationId))
+        runCatching { HistoryStorage.chatDir(projectPath, conversationId).delete() }
+        return deleted
     }
 
     fun writeConversationData(projectPath: String, conversationId: String, data: ConversationReplayData) {
@@ -215,12 +217,14 @@ internal object HistoryReplayStore {
      * conversation id. Rebuilds missing or outdated search text from the conversation data and notes.
      */
     fun searchConversations(projectPath: String, conversationIds: List<String>, query: String): Map<String, String> {
+        val chatsDir = HistoryStorage.projectChatsDir(projectPath)
         val pattern = Regex("(?<![\\p{L}\\p{N}])${Regex.escape(query)}", RegexOption.IGNORE_CASE)
         return conversationIds.mapNotNull { conversationId ->
             runCatching {
-                val searchFile = HistoryStorage.conversationSearchTextFile(projectPath, conversationId)
-                val dataFile = HistoryStorage.conversationDataFile(projectPath, conversationId)
-                val notesFile = HistoryStorage.conversationNotesFile(projectPath, conversationId)
+                val chatDir = File(chatsDir, HistoryStorage.requireSafeConversationId(conversationId))
+                val searchFile = File(chatDir, HistoryStorage.CHAT_SEARCH_FILE_NAME)
+                val dataFile = File(chatDir, HistoryStorage.CHAT_DATA_FILE_NAME)
+                val notesFile = File(chatDir, HistoryStorage.CHAT_NOTES_FILE_NAME)
                 val latestModified = maxOf(dataFile.lastModified(), notesFile.lastModified())
                 if (latestModified > 0L && searchFile.lastModified() < latestModified) {
                     val data = readConversationData(dataFile)
@@ -364,7 +368,10 @@ internal object HistoryReplayStore {
     fun deleteConversationReplay(projectPath: String, conversationId: String): Boolean {
         deleteHistoryFileIfExists(HistoryStorage.conversationSearchTextFile(projectPath, conversationId))
         deleteHistoryDirectoryIfExists(HistoryStorage.conversationImagesDir(projectPath, conversationId))
-        return deleteHistoryFileIfExists(HistoryStorage.conversationDataFile(projectPath, conversationId))
+        deleteHistoryDirectoryIfExists(HistoryStorage.conversationPreviewsDir(projectPath, conversationId))
+        val deleted = deleteHistoryFileIfExists(HistoryStorage.conversationDataFile(projectPath, conversationId))
+        runCatching { HistoryStorage.chatDir(projectPath, conversationId).delete() }
+        return deleted
     }
 
     fun mergeConversationReplayFiles(

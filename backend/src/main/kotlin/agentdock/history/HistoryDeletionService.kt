@@ -49,9 +49,8 @@ internal object HistoryDeletionService {
                         )
                     )
                 } else {
-                    HistoryReplayStore.deleteConversationNotes(cleanProjectPath, conversation.id)
-                    HistoryReplayStore.deleteConversationReplay(cleanProjectPath, conversation.id)
                     deleteConversationTranscript(cleanProjectPath, conversation)
+                    deleteHistoryDirectoryIfExists(HistoryStorage.chatDir(cleanProjectPath, conversation.id))
                 }
             }
 
@@ -108,9 +107,8 @@ internal object HistoryDeletionService {
                 }
                 indexChanged = true
                 if (remainingSessions.isEmpty()) {
-                    HistoryReplayStore.deleteConversationNotes(cleanProjectPath, conversation.id)
-                    HistoryReplayStore.deleteConversationReplay(cleanProjectPath, conversation.id)
                     deleteConversationTranscript(cleanProjectPath, conversation)
+                    deleteHistoryDirectoryIfExists(HistoryStorage.chatDir(cleanProjectPath, conversation.id))
                     null
                 } else {
                     conversation.copy(sessions = remainingSessions)

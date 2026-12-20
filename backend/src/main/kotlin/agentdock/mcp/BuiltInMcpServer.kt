@@ -5,8 +5,10 @@ import agentdock.acp.AcpNodeRuntimeResolver
 import agentdock.history.HistoryBridge
 import agentdock.history.HistoryImageStore
 import agentdock.history.HistoryReplayStore
+import agentdock.history.HistoryStorage
 import agentdock.settings.GlobalSettings
 import agentdock.settings.GlobalSettingsStore
+import agentdock.utils.atomicWriteText
 import com.agentclientprotocol.model.EnvVariable
 import com.agentclientprotocol.model.HttpHeader
 import com.agentclientprotocol.model.McpServer
@@ -41,13 +43,13 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Built-in local MCP server exposing the active conversation's bookmarks to ACP agents.
+ * Built-in local MCP server exposing plugin tools (bookmarks, inline HTML rendering) to ACP agents.
  *
  * Runs lazily on `127.0.0.1` only while enabled in settings. Agents advertising HTTP MCP connect
  * directly; others use a tiny inline Node.js stdio bridge that forwards JSON-RPC to the same endpoint.
  */
 @Service(Service.Level.APP)
-internal class BookmarksMcpServer : Disposable {
+internal class BuiltInMcpServer : Disposable {
 
     private data class SessionBinding(
         val project: Project,
@@ -102,7 +104,7 @@ internal class BookmarksMcpServer : Disposable {
     private fun ensureStarted(): Int? {
         server?.let { return it.address.port }
         val pool = Executors.newCachedThreadPool(
-            ConcurrencyUtil.newNamedThreadFactory("AgentDock Bookmarks MCP", true, Thread.NORM_PRIORITY)
+            ConcurrencyUtil.newNamedThreadFactory("AgentDock Built-in MCP", true, Thread.NORM_PRIORITY)
         )
         val created = runCatching {
             HttpServer.create(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), 0), 0).apply {
@@ -203,7 +205,7 @@ internal class BookmarksMcpServer : Disposable {
                 add("Manages bookmarks in the active chat. Read bookmarks when the user references them; only add, update, or remove bookmarks when the user asks.")
             }
             if ("render_html" in enabled) {
-                add("Can render self-contained local HTML files inline in the chat via render_html.")
+                add("Can render self-contained HTML inline in the chat via render_html.")
             }
         }.joinToString(" ")
         return buildJsonObject {
@@ -304,27 +306,52 @@ internal class BookmarksMcpServer : Disposable {
     }
 
     private fun renderHtml(binding: SessionBinding, args: JsonObject): ToolResult {
+        val rawHtml = args["html"].stringOrNull().orEmpty()
         val rawPath = args["path"].stringOrNull()?.trim().orEmpty()
-        if (rawPath.isEmpty()) return ToolResult("'path' is required and cannot be blank.", isError = true)
-        val title = args["title"].stringOrNull()?.trim().orEmpty()
+        val hasHtml = rawHtml.isNotBlank()
+        val hasPath = rawPath.isNotEmpty()
+        if (!hasHtml && !hasPath) return ToolResult("Provide either 'html' or 'path'.", isError = true)
+        if (hasHtml && hasPath) return ToolResult("Provide either 'html' or 'path', not both.", isError = true)
 
-        val requested = File(rawPath)
-        val file = if (requested.isAbsolute) requested else File(binding.projectPath, rawPath)
-        if (!file.isFile) return ToolResult("HTML file not found: $rawPath", isError = true)
-        val ext = file.name.substringAfterLast('.', "").lowercase()
-        if (ext != "html" && ext != "htm") return ToolResult("Only .html and .htm files can be rendered.", isError = true)
-        val size = file.length()
-        if (size <= 0L) return ToolResult("HTML file is empty.", isError = true)
-        if (size > MAX_HTML_BYTES) return ToolResult("HTML file exceeds 2 MB limit.", isError = true)
+        val file = if (hasHtml) {
+            if (rawHtml.toByteArray(Charsets.UTF_8).size > MAX_HTML_BYTES) {
+                return ToolResult("HTML content exceeds 2 MB limit.", isError = true)
+            }
+            val previewsDir = runCatching {
+                HistoryStorage.conversationPreviewsDir(binding.projectPath, binding.conversationId)
+            }.getOrElse { return ToolResult("Could not prepare preview storage for this chat.", isError = true) }
+            val target = File(previewsDir, "${UUID.randomUUID()}.html")
+            runCatching { target.atomicWriteText(normalizeHtmlDocument(rawHtml)) }
+                .getOrElse { return ToolResult("Could not save HTML preview file.", isError = true) }
+            target
+        } else {
+            val requested = File(rawPath)
+            val existing = if (requested.isAbsolute) requested else File(binding.projectPath, rawPath)
+            if (!existing.isFile) return ToolResult("HTML file not found: $rawPath", isError = true)
+            val ext = existing.name.substringAfterLast('.', "").lowercase()
+            if (ext != "html" && ext != "htm") return ToolResult("Only .html and .htm files can be rendered.", isError = true)
+            val size = existing.length()
+            if (size <= 0L) return ToolResult("HTML file is empty.", isError = true)
+            if (size > MAX_HTML_BYTES) return ToolResult("HTML file exceeds 2 MB limit.", isError = true)
+            existing
+        }
 
         val canonicalPath = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-        AcpBridge.emitHtmlPreview(binding.project, binding.conversationId, canonicalPath, title.ifEmpty { null })
+        AcpBridge.emitHtmlPreview(binding.project, binding.conversationId, canonicalPath)
         val payload = buildJsonObject {
             put("rendered", true)
             put("path", canonicalPath)
-            if (title.isNotEmpty()) put("title", title)
         }
         return ToolResult(payload.toString())
+    }
+
+    private fun normalizeHtmlDocument(html: String): String {
+        val trimmed = html.trimStart()
+        return when {
+            DOCTYPE_REGEX.containsMatchIn(trimmed) -> html
+            HTML_TAG_REGEX.containsMatchIn(trimmed) -> "<!DOCTYPE html>\n$html"
+            else -> "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"></head><body>\n$html\n</body></html>"
+        }
     }
 
     private fun updateBookmark(binding: SessionBinding, args: JsonObject): ToolResult {
@@ -448,12 +475,14 @@ internal class BookmarksMcpServer : Disposable {
     companion object {
         private const val SERVER_NAME = "agent-dock"
         private const val MCP_PATH = "/mcp"
-        private const val MAX_BODY_BYTES = 256 * 1024
-        private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
         private const val MAX_HTML_BYTES = 2 * 1024 * 1024
+        private const val MAX_BODY_BYTES = MAX_HTML_BYTES + 64 * 1024
+        private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
         private val WEB_URL_REGEX = Regex("^https?://", RegexOption.IGNORE_CASE)
         private val PROMPT_TARGET_REGEX = Regex("^#[1-9]\\d*$")
         private val CHAT_TARGET_REGEX = Regex("^chat:[^#\\s]+(?:#[1-9]\\d*)?$", RegexOption.IGNORE_CASE)
+        private val DOCTYPE_REGEX = Regex("^<!doctype\\b", RegexOption.IGNORE_CASE)
+        private val HTML_TAG_REGEX = Regex("<html(?:\\s|>)", RegexOption.IGNORE_CASE)
         private val random = SecureRandom()
 
         // Single-line, double-quote-free Node.js stdio-to-HTTP bridge using built-in `http` (bypasses proxy env vars).
@@ -531,14 +560,13 @@ internal class BookmarksMcpServer : Disposable {
               },
               {
                 "name": "render_html",
-                "description": "Render a self-contained local HTML file inline in the chat inside a sandboxed iframe. Optional tool: use (1) sparingly, for compact UI elements or design comparisons when interactive HTML works better than plain text or static images (keep throwaway files out of the git working tree), (2) when you already have an HTML file worth showing, or (3) when the user asks to render HTML. Do not use for general written communication. Keep the file on disk after calling this tool; the UI reads it on demand. The canvas inherits the chat UI theme by default; set explicit background and text colors when showing a specific light or dark design.",
+                "description": "Render self-contained HTML inline in the chat. Use (1) sparingly, for compact UI elements or design comparisons when interactive HTML works better than plain text or static images, (2) when you already have an HTML file worth showing, or (3) when the user asks to render HTML. Do not use for general written communication. Pass 'html' for new snippets (saved automatically and returned as 'path' for later edits) or 'path' for an existing .html/.htm file. The canvas inherits the chat UI theme by default; set explicit background and text colors when showing a specific light or dark design.",
                 "inputSchema": {
                   "type": "object",
                   "properties": {
-                    "path": { "type": "string", "description": "Absolute or project-relative path to a local .html or .htm file." },
-                    "title": { "type": "string", "description": "Optional short label shown above the preview." }
-                  },
-                  "required": ["path"]
+                    "html": { "type": "string", "description": "Self-contained HTML content to save and render inline. Mutually exclusive with 'path'." },
+                    "path": { "type": "string", "description": "Absolute or project-relative path to an existing local .html or .htm file. Mutually exclusive with 'html'." }
+                  }
                 }
               }
             ]
@@ -560,10 +588,10 @@ internal class BookmarksMcpServer : Disposable {
         fun isEnabled(settings: GlobalSettings): Boolean =
             settings.builtInMcp.enabled && enabledTools(settings).isNotEmpty()
 
-        fun getInstance(): BookmarksMcpServer =
-            ApplicationManager.getApplication().getService(BookmarksMcpServer::class.java)
+        fun getInstance(): BuiltInMcpServer =
+            ApplicationManager.getApplication().getService(BuiltInMcpServer::class.java)
 
-        fun getInstanceOrNull(): BookmarksMcpServer? =
-            ApplicationManager.getApplication()?.takeIf { !it.isDisposed }?.getService(BookmarksMcpServer::class.java)
+        fun getInstanceOrNull(): BuiltInMcpServer? =
+            ApplicationManager.getApplication()?.takeIf { !it.isDisposed }?.getService(BuiltInMcpServer::class.java)
     }
 }

@@ -8,7 +8,7 @@ import { sanitizeCodeHtml } from '../../../utils/sanitizeHtml';
 import { Tooltip } from '../shared/Tooltip';
 
 interface Props {
-  item: { path: string; title?: string };
+  item: { path: string };
 }
 
 function localHtmlUrl(path: string): string {
@@ -86,12 +86,17 @@ function buildSrcDoc(rawHtml: string, frameId: string, theme: ChatTheme): string
     `})();<` + `/script>`;
 
   let doc = rawHtml;
+  const doctypeMatch = /^\s*<!doctype[^>]*>/i.exec(doc);
   const headMatch = /<head(?:\s[^>]*)?>/i.exec(doc);
   if (headMatch) {
     const idx = headMatch.index + headMatch[0].length;
     doc = doc.slice(0, idx) + headInject + doc.slice(idx);
+    if (!doctypeMatch) doc = `<!DOCTYPE html>${doc}`;
+  } else if (doctypeMatch) {
+    const idx = doctypeMatch.index + doctypeMatch[0].length;
+    doc = doc.slice(0, idx) + headInject + doc.slice(idx);
   } else {
-    doc = headInject + doc;
+    doc = `<!DOCTYPE html>${headInject}${doc}`;
   }
 
   const bodyClose = /<\/body>/i.exec(doc);
@@ -112,7 +117,7 @@ export function ToolOutputHtml({ item }: Props) {
   const frameId = useId();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const url = useMemo(() => localHtmlUrl(item.path), [item.path]);
-  const label = item.title || fileNameFromPath(item.path);
+  const label = fileNameFromPath(item.path);
 
   const [rawHtml, setRawHtml] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);

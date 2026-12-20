@@ -20,7 +20,7 @@ const BUILT_IN_MCP_TOOLS: ReadonlyArray<{ name: string; description: string }> =
   { name: 'add_image_bookmark', description: 'Add a local image as a bookmark' },
   { name: 'update_bookmark', description: 'Edit an existing bookmark' },
   { name: 'remove_bookmark', description: 'Remove a bookmark from the chat' },
-  { name: 'render_html', description: 'Render a local HTML file inline in the chat' },
+  { name: 'render_html', description: 'Render HTML inline in the chat' },
 ];
 
 function normalizeBuiltInMcp(settings?: Partial<BuiltInMcpSettings>): BuiltInMcpSettings {

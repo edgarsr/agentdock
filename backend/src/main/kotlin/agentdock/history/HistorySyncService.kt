@@ -364,24 +364,13 @@ internal object HistorySyncService {
         projectPath: String,
         conversations: List<HistoryConversationIndexEntry>
     ) {
-        val conversationsDir = HistoryStorage.projectConversationsDir(projectPath)
-        if (!conversationsDir.exists() || !conversationsDir.isDirectory) return
+        val chatsDir = HistoryStorage.projectChatsDir(projectPath)
+        if (!chatsDir.exists() || !chatsDir.isDirectory) return
         val referencedIds = conversations.mapTo(hashSetOf()) { it.id }
-        conversationsDir.listFiles()?.forEach { file ->
-            val name = file.name
-            val conversationId = when {
-                file.isDirectory && name.endsWith(HistoryStorage.CONVERSATION_IMAGES_DIR_SUFFIX) ->
-                    name.removeSuffix(HistoryStorage.CONVERSATION_IMAGES_DIR_SUFFIX)
-                !file.isFile -> return@forEach
-                name.endsWith(HistoryStorage.CONVERSATION_NOTES_FILE_SUFFIX) ->
-                    name.removeSuffix(HistoryStorage.CONVERSATION_NOTES_FILE_SUFFIX)
-                name.endsWith(".json") -> name.removeSuffix(".json")
-                name.endsWith(".transcript.txt") -> name.removeSuffix(".transcript.txt")
-                name.endsWith(".search.txt") -> name.removeSuffix(".search.txt")
-                else -> return@forEach
-            }
-            if (conversationId !in referencedIds) {
-                runCatching { file.deleteRecursively() }
+        chatsDir.listFiles()?.forEach { entry ->
+            if (!entry.isDirectory) return@forEach
+            if (entry.name !in referencedIds) {
+                runCatching { entry.deleteRecursively() }
             }
         }
     }
@@ -390,9 +379,7 @@ internal object HistorySyncService {
         projectPath: String,
         conversations: List<HistoryConversationIndexEntry>
     ): List<SessionMeta> {
-        // One listing instead of a file check per conversation.
-        val conversationsDir = HistoryStorage.projectConversationsDir(projectPath)
-        val conversationFileNames = conversationsDir.list().orEmpty().toHashSet()
+        val chatsDir = HistoryStorage.projectChatsDir(projectPath)
         return conversations
             .filter { runCatching { HistoryStorage.requireSafeConversationId(it.id) }.isSuccess }
             .mapNotNull { conversation ->
@@ -400,7 +387,8 @@ internal object HistorySyncService {
                     .filter { adapterName ->
                         runCatching { AcpAdapterPaths.isDownloaded(adapterName) }.getOrDefault(false)
                     }
-                val hasNotes = "${conversation.id}${HistoryStorage.CONVERSATION_NOTES_FILE_SUFFIX}" in conversationFileNames
+                val chatDir = File(chatsDir, conversation.id)
+                val hasNotes = File(chatDir, HistoryStorage.CHAT_NOTES_FILE_NAME).isFile
                 if (conversation.sessions.isEmpty()) {
                     if (!isNotesOnlyConversation(conversation)) return@mapNotNull null
                     val createdAt = conversation.createdAt ?: 0L
@@ -438,8 +426,7 @@ internal object HistorySyncService {
                     projectPath = projectPath,
                     title = conversation.title.ifBlank { "Untitled" },
                     filePath = latestSession.sourceFilePath.orEmpty(),
-                    dataFilePath = "${conversation.id}.json".takeIf { it in conversationFileNames }
-                        ?.let { File(conversationsDir, it).path },
+                    dataFilePath = File(chatDir, HistoryStorage.CHAT_DATA_FILE_NAME).takeIf { it.isFile }?.path,
                     createdAt = latestSession.createdAt,
                     updatedAt = latestSession.updatedAt,
                     deletable = conversation.sessions.all { session ->

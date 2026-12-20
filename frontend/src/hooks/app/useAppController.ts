@@ -23,6 +23,10 @@ function nextId(prefix: string): string {
   return `${prefix}-${++tabCounter}-${Date.now()}`;
 }
 
+function nextChatId(): string {
+  return `${Date.now()}-${++tabCounter}`;
+}
+
 /** Chat continuing a history conversation; `closed` lists a pinned one without opening it. */
 function historyChat(item: HistorySessionMeta, closed = false, agentId = item.adapterName): ChatTab {
   const hasSession = Boolean(item.sessionId);
@@ -277,7 +281,7 @@ export function useAppController() {
       return;
     }
     const newId = nextId('tab');
-    const newConversationId = nextId('conv');
+    const newConversationId = nextChatId();
     const title = 'New';
     setChats((prev) => [...prev, { id: newId, title, conversationId: newConversationId, agentId: resolvedAgentId }]);
     initTabUi(newId);
@@ -360,7 +364,7 @@ export function useAppController() {
       ? pendingAgentSwitch.targetAgentId
       : runnableAgents[0]?.id;
     const newId = nextId('tab');
-    const newConversationId = nextId('conv');
+    const newConversationId = nextChatId();
     const title = 'New';
 
     setChats(prev => {
@@ -425,7 +429,7 @@ export function useAppController() {
     if (!resolvedAgentId) return;
 
     const newId = nextId('tab');
-    const newConversationId = nextId('conv');
+    const newConversationId = nextChatId();
     const title = forkedTitle(sourceTab.title);
     const sourceSessionState = tabSessionState[tabId];
     const forkPromptCount = payload.messages.filter((message) => message.role === 'user').length;
