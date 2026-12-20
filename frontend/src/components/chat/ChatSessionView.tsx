@@ -16,6 +16,7 @@ import {
 import { registerConversationExport } from '../../utils/conversationExport';
 import { ACPBridge } from '../../utils/bridge';
 import MessageList, { chatImages, type ChatImage } from './MessageList';
+import { AgentCallAncestorProvider } from './blocks/AgentCallBlock';
 import ChatInput from './ChatInput';
 import { ScheduleBar } from './input/ScheduleBar';
 import { PromptQueueList } from './input/PromptQueueList';
@@ -347,8 +348,17 @@ export default function ChatSessionView({
 
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
+  const availableAgentsRef = useRef(availableAgents);
+  availableAgentsRef.current = availableAgents;
 
-  useEffect(() => registerConversationExport(conversationId, () => messagesRef.current), [conversationId]);
+  useEffect(
+    () => registerConversationExport(
+      conversationId,
+      () => messagesRef.current,
+      () => new Map(availableAgentsRef.current.map((agent) => [agent.id, agent.name]))
+    ),
+    [conversationId]
+  );
 
   const handleForkFromMessage = useCallback((messageId: string) => {
     const currentMessages = messagesRef.current;
@@ -396,6 +406,7 @@ export default function ChatSessionView({
   }, [conversationId, inheritedHandoffText, initialMessages?.length, onForkRequest, selectedAgentId]);
 
   return (
+    <AgentCallAncestorProvider chatId={conversationId}>
     <div className="flex flex-col h-full relative overflow-hidden bg-background">
           <MessageList 
             messages={messages} 
@@ -431,6 +442,7 @@ export default function ChatSessionView({
         {permissionRequest && (
           <PermissionBar
             request={permissionRequest}
+            currentChatId={conversationId}
             onRespond={handlePermissionDecision}
           />
         )}
@@ -547,5 +559,6 @@ export default function ChatSessionView({
         onCancel={clearUndoError}
       />
     </div>
+    </AgentCallAncestorProvider>
   );
 }

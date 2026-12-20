@@ -40,7 +40,9 @@ object AgentDockHistoryService {
         titleCandidate: String?,
         inheritedAdapterNames: List<String> = emptyList(),
         touchUpdatedAt: Boolean = false,
-        forceTitle: Boolean = false
+        forceTitle: Boolean = false,
+        parentChatId: String? = null,
+        createdByAgent: String? = null
     ): Boolean {
         return HistoryConversationIndexService.upsertRuntimeSessionMetadata(
             projectPath,
@@ -52,7 +54,9 @@ object AgentDockHistoryService {
             titleCandidate,
             inheritedAdapterNames,
             touchUpdatedAt,
-            forceTitle
+            forceTitle,
+            parentChatId,
+            createdByAgent
         )
     }
 
@@ -143,7 +147,10 @@ object AgentDockHistoryService {
         blocks: List<JsonObject>,
         events: List<JsonObject>,
         assistantMeta: ConversationAssistantMetadata? = null,
-        forkBase: ForkConversationBase? = null
+        forkBase: ForkConversationBase? = null,
+        senderAgentId: String? = null,
+        parentChatId: String? = null,
+        createdByAgent: String? = null
     ): Boolean {
         synchronized(HistoryConversationIndexService) {
             val cleanProjectPath = canonicalHistoryProjectPath(projectPath)
@@ -165,7 +172,8 @@ object AgentDockHistoryService {
             val prompt = ConversationPromptReplayEntry(
                 blocks = HistoryReplayStore.normalizeReplayBlocks(blocks),
                 events = HistoryReplayStore.normalizeReplayBlocks(events),
-                assistantMeta = assistantMeta
+                assistantMeta = assistantMeta,
+                senderAgentId = senderAgentId?.trim()?.takeIf { it.isNotBlank() }
             )
 
             val updatedSessions = current.sessions.toMutableList()
@@ -198,7 +206,9 @@ object AgentDockHistoryService {
                 configOptions = assistantMeta?.configOptions.orEmpty().associate { it.id to it.value },
                 promptCount = HistoryReplayStore.replayPromptCount(updatedData),
                 titleCandidate = HistoryReplayStore.titleCandidateFromReplayData(updatedData),
-                touchUpdatedAt = true
+                touchUpdatedAt = true,
+                parentChatId = parentChatId,
+                createdByAgent = createdByAgent
             )
             return true
         }

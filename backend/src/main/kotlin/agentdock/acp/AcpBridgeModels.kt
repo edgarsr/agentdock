@@ -152,7 +152,9 @@ internal data class FileChangeStatsResultPayload(
 internal data class AttachChatRequest(
     val chatId: String,
     /** The project of the stored conversation; blank for the open project. */
-    val projectPath: String = ""
+    val projectPath: String = "",
+    /** When set, only the requester matching this ID consumes the snapshot (used by embedded agent call blocks). */
+    val requestId: String? = null
 )
 
 /** The prompt the agent is still answering, in the stored form of a finished one. */
@@ -170,6 +172,7 @@ internal data class LivePromptPayload(
 @Serializable
 internal data class ChatAttachedPayload(
     val chatId: String,
+    val requestId: String? = null,
     val livePrompt: LivePromptPayload? = null,
     val status: String? = null,
     val sessionId: String? = null,
@@ -195,6 +198,9 @@ internal data class LivePromptCapture(
     val forkBase: ForkConversationBase?,
     val startedAtMillis: Long,
     var assistantMeta: ConversationAssistantMetadata?,
+    val senderAgentId: String? = null,
+    val parentChatId: String? = null,
+    val createdByAgent: String? = null,
     @Volatile var closed: Boolean = false,
     var hasVisibleAssistantOutput: Boolean = false,
     var historyPersisted: Boolean = false,

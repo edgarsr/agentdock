@@ -19,7 +19,9 @@ internal object HistoryConversationIndexService {
         titleCandidate: String?,
         inheritedAdapterNames: List<String> = emptyList(),
         touchUpdatedAt: Boolean = false,
-        forceTitle: Boolean = false
+        forceTitle: Boolean = false,
+        parentChatId: String? = null,
+        createdByAgent: String? = null
     ): Boolean {
         val cleanProjectPath = canonicalHistoryProjectPath(projectPath)
         val cleanConversationId = runCatching {
@@ -114,7 +116,9 @@ internal object HistoryConversationIndexService {
                 },
                 adapterName = cleanAdapterName
             ),
-            sessions = updatedSessions
+            sessions = updatedSessions,
+            parentChatId = mergedConversation?.parentChatId ?: parentChatId?.trim()?.takeIf { it.isNotBlank() },
+            createdByAgent = mergedConversation?.createdByAgent ?: createdByAgent?.trim()?.takeIf { it.isNotBlank() }
         )
 
         sameConversationIndices.asReversed().forEach { index -> conversations.removeAt(index) }
@@ -364,7 +368,9 @@ internal object HistoryConversationIndexService {
             ),
             sessions = mergedSessionsByKey.values.toList(),
             createdAt = if (mergedSessionsByKey.isEmpty()) listOfNotNull(left.createdAt, right.createdAt).minOrNull() else null,
-            updatedAt = if (mergedSessionsByKey.isEmpty()) listOfNotNull(left.updatedAt, right.updatedAt).maxOrNull() else null
+            updatedAt = if (mergedSessionsByKey.isEmpty()) listOfNotNull(left.updatedAt, right.updatedAt).maxOrNull() else null,
+            parentChatId = left.parentChatId ?: right.parentChatId,
+            createdByAgent = left.createdByAgent ?: right.createdByAgent
         )
     }
 

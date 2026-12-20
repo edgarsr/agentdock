@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { type ReactNode, type RefObject, type UIEventHandler } from 'react';
 import { ToolCallBlock } from '../../../types/chat';
 import { ChevronRight } from 'lucide-react';
 import { MarkdownMessage } from '../MarkdownMessage';
+import { UserPromptBubble } from '../UserMessage';
 import { parseToolStatus, safeParseJson } from '../../../utils/toolCallUtils';
 import { useAutoCollapse } from '../../../hooks/useAutoCollapse';
 import { chatInsetFocusClassName } from '../shared/focusStyles';
@@ -15,6 +16,81 @@ const BotIcon = ({ size = 16 }: { size?: number }) => (
     <path d="M15 13v2"></path>
     <path d="M9 13v2"></path>
   </svg>
+);
+
+export interface SubAgentShellProps {
+  icon: ReactNode;
+  title: string;
+  details?: string;
+  isPending?: boolean;
+  isError?: boolean;
+  isExpanded: boolean;
+  onToggle: () => void;
+  headerActions?: ReactNode;
+  bodyRef?: RefObject<HTMLDivElement>;
+  onBodyScroll?: UIEventHandler<HTMLDivElement>;
+  children: ReactNode;
+}
+
+/** Shared collapsible frame for native subagents and built-in MCP agent-to-agent calls. */
+export const SubAgentShell: React.FC<SubAgentShellProps> = ({
+  icon,
+  title,
+  details,
+  isPending = false,
+  isError = false,
+  isExpanded,
+  onToggle,
+  headerActions,
+  bodyRef,
+  onBodyScroll,
+  children,
+}) => (
+  <div className="border border-border rounded-[6px] overflow-hidden mb-2">
+    <div className="flex items-center w-full h-9 bg-background-secondary">
+      <button
+        type="button"
+        onClick={onToggle}
+        className={`flex flex-1 min-w-0 items-center gap-2 pl-3 pr-2 h-full ${chatInsetFocusClassName}`}
+      >
+        <div className="flex-shrink-0 flex items-center text-editor-fg">{icon}</div>
+        <div className="flex-1 text-left font-mono truncate text-editor-fg opacity-90 pr-2">
+          {title}{details && <span className="opacity-60"> · {details}</span>}
+        </div>
+        {(isPending || isError) && (
+          <div className={`flex-shrink-0 w-2.5 h-2.5 rounded-full ${isPending ? 'bg-foreground-secondary animate-pulse' : 'bg-error'}`} />
+        )}
+      </button>
+      {headerActions && (
+        <div className="flex-shrink-0 flex items-center gap-1">{headerActions}</div>
+      )}
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label={isExpanded ? 'Collapse' : 'Expand'}
+        className={`flex-shrink-0 flex items-center justify-center h-full pl-1 pr-2.5 text-editor-fg opacity-50 hover:opacity-80 ${chatInsetFocusClassName}`}
+      >
+        <div className={`transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''}`}>
+          <ChevronRight size={14} />
+        </div>
+      </button>
+    </div>
+
+    <div {...(!isExpanded ? { inert: '' } : {})} className="grid transition-[grid-template-rows] duration-300 ease-in-out overflow-hidden text-ide-small"
+      style={{ gridTemplateRows: isExpanded ? '1fr' : '0fr' }}
+    >
+      <div className="overflow-hidden">
+        <div
+          ref={bodyRef}
+          onScroll={onBodyScroll}
+          tabIndex={-1}
+          className="p-6 bg-background-secondary max-h-[400px] overflow-y-auto scrollbar-thin scrollbar-thumb-border
+          scrollbar-track-transparent border-t border-border">
+          {children}
+        </div>
+      </div>
+    </div>
+  </div>
 );
 
 interface Props {
@@ -43,44 +119,32 @@ export const SubAgentBlock: React.FC<Props> = ({ block }) => {
   const result = block.entry.result ? unwrapOuterTag(block.entry.result) : '';
 
   return (
-    <div className="border border-border rounded-[6px] overflow-hidden mb-2">
-      <button onClick={toggle}
-        className={`flex items-center gap-2 w-full px-3 h-9 bg-background-secondary ${chatInsetFocusClassName}`}
-      >
-        <div className="flex-shrink-0 text-editor-fg opacity-70 relative top-[-1px]"><BotIcon size={14} /></div>
-        <div className="flex-1 text-left font-mono truncate text-editor-fg opacity-90 pr-2">
-          {title}{details && <span className="opacity-60"> · {details}</span>}
-        </div>
-        <div className="flex-shrink-0 flex items-center gap-2">
-          {(isPending || isError) && (
-            <div className={`w-2.5 h-2.5 rounded-full ${isPending ? 'bg-foreground-secondary animate-pulse' : 'bg-error'}`}/>
-          )}
-          <div className={`transition-transform duration-200 text-editor-fg opacity-50 ${isExpanded ? 'rotate-90' : ''}`}>
-            <ChevronRight size={14} />
+    <SubAgentShell
+      icon={<span className="opacity-70 relative top-[-1px]"><BotIcon size={14} /></span>}
+      title={title}
+      details={details || undefined}
+      isPending={isPending}
+      isError={isError}
+      isExpanded={isExpanded}
+      onToggle={toggle}
+    >
+      <div className="flex flex-col gap-3 leading-relaxed">
+        {promptText && (
+          <UserPromptBubble
+            message={{ id: 'subagent-prompt', role: 'user', content: promptText }}
+            onImageClick={() => {}}
+          />
+        )}
+        {result ? (
+          <div className="break-words text-foreground [&>.markdown-body]:my-0">
+            <MarkdownMessage content={result} enableCodeCopy={false} />
           </div>
-        </div>
-      </button>
-
-      <div {...(!isExpanded ? { inert: '' } : {})} className="grid transition-[grid-template-rows] duration-300 ease-in-out overflow-hidden text-ide-small"
-        style={{ gridTemplateRows: isExpanded ? '1fr' : '0fr' }}
-      >
-        <div className="overflow-hidden">
-          <div tabIndex={-1} className="p-3 bg-background-secondary max-h-[400px] overflow-y-auto scrollbar-thin scrollbar-thumb-border
-            scrollbar-track-transparent border-t border-border">
-
-            <div className="leading-relaxed">
-              {promptText && (<div className="mb-2"><b>Prompt: </b>{promptText}<hr /></div>)}
-              {result ? (
-                <MarkdownMessage content={result} enableCodeCopy={false} />
-              ) : (
-                <span className="opacity-40 italic">
-                  {isFinished ? 'Subagent finished.' : 'Waiting for response...'}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
+        ) : (
+          <span className="opacity-40 italic">
+            {isFinished ? 'Subagent finished.' : 'Waiting for response...'}
+          </span>
+        )}
       </div>
-    </div>
+    </SubAgentShell>
   );
 };

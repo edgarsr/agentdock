@@ -29,6 +29,7 @@ internal fun AcpClientService.respondToPermissionRequest(requestId: String, deci
         val deferred = context.pendingRequests.remove(requestId)?.response
         if (deferred != null) {
             deferred.complete(RequestPermissionResponse(RequestPermissionOutcome.Selected(PermissionOptionId(decision))))
+            permissionResolvedHandler?.invoke(requestId)
             return
         }
     }

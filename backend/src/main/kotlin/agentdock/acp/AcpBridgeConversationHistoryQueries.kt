@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -79,25 +80,51 @@ private fun parseContinueConversationPayload(payload: String): ContinueConversat
     }.getOrNull()
 }
 
-private suspend fun AcpBridge.importConversationFromAgent(
+internal suspend fun <T> AcpBridge.withHistoryLoadLock(chatId: String, action: suspend () -> T): T {
+    val loadEntry = historyLoadMutexes.compute(chatId) { _, existing ->
+        (existing ?: HistoryLoadMutexEntry()).also { it.references++ }
+    }!!
+    return try {
+        loadEntry.mutex.withLock { action() }
+    } finally {
+        historyLoadMutexes.computeIfPresent(chatId) { _, current ->
+            if (current !== loadEntry) {
+                current
+            } else if (--current.references == 0) {
+                null
+            } else {
+                current
+            }
+        }
+    }
+}
+
+internal suspend fun AcpBridge.importConversationFromAgent(
     chatId: String,
     projectPath: String,
     conversationId: String,
     sessionId: String,
     adapterName: String,
-    modeId: String? = null
-) {
+    modeId: String? = null,
+    timeout: Duration = AcpBridge.START_AGENT_TIMEOUT
+): ConversationReplayData? {
     pushStatus(chatId, "initializing")
     startHistoryReplayCapture(chatId, projectPath, conversationId)
     beginImportedReplaySession(chatId, sessionId, adapterName)
-    withTimeout(AcpBridge.START_AGENT_TIMEOUT) {
-        service.loadSession(chatId, adapterName, sessionId, modeId)
+    try {
+        withTimeout(timeout) {
+            service.loadSession(chatId, adapterName, sessionId, modeId)
+        }
+    } catch (e: Exception) {
+        discardHistoryReplayCapture(chatId)
+        throw e
     }
     val capturedConversation = flushHistoryReplayCapture(chatId)
     pushAdapters()
     pushConversationReplayLoaded(chatId, capturedConversation ?: ConversationReplayData())
     pushStatus(chatId, service.status(chatId).name.lowercase())
     pushSessionId(chatId, service.sessionId(chatId))
+    return capturedConversation
 }
 
 /**
@@ -106,27 +133,45 @@ private suspend fun AcpBridge.importConversationFromAgent(
  * conversation is read and encoded outside [AcpBridge.withChatDelivery], and again if a prompt was
  * stored meanwhile.
  */
-private fun AcpBridge.attachChat(chatId: String, projectPath: String) {
+private fun AcpBridge.attachChat(chatId: String, projectPath: String, requestId: String? = null) {
+    val cleanRequestId = requestId?.takeIf(String::isNotBlank)
     while (true) {
         val revision = historyRevisions[chatId]
         val stored = runCatching { AgentDockHistoryService.loadConversationReplay(projectPath, chatId) }.getOrNull()
         val storedJs = "JSON.parse(${adapterJson.encodeToString(stored).jsStringLiteral()})"
         val sent = withChatDelivery(chatId) {
             if (historyRevisions[chatId] != revision) return@withChatDelivery false
+            val ownPermissions = service.pendingPermissionRequests(chatId)
+            val delegatedPermissions = if (cleanRequestId == null) {
+                activeDelegationsByTarget.values
+                    .filter { it.parentChatId == chatId }
+                    .flatMap { service.pendingPermissionRequests(it.targetChatId) }
+            } else {
+                emptyList()
+            }
             val payload = ChatAttachedPayload(
                 chatId = chatId,
+                requestId = cleanRequestId,
                 livePrompt = livePromptCaptures[chatId]?.let(::livePromptPayload),
                 // Bridges rebuilt for a reconnected UI have not sent a status yet.
                 status = lastStatusByChatId[chatId]
                     ?: service.status(chatId).takeUnless { it == AcpClientService.Status.NotStarted }?.name?.lowercase(),
                 sessionId = service.sessionId(chatId),
-                permissions = service.pendingPermissionRequests(chatId).map(::permissionRequestJson),
+                permissions = (ownPermissions + delegatedPermissions).map {
+                    permissionRequestJson(
+                        it,
+                        service.activeAdapterName(it.chatId),
+                        activeDelegationsByTarget[it.chatId]?.parentChatId
+                    )
+                },
                 elicitations = service.pendingElicitationRequests(chatId)
             )
             val payloadJs = "JSON.parse(${adapterJson.encodeToString(payload).jsStringLiteral()})"
             host.eval(jsCallback("__onChatAttached", "Object.assign($payloadJs, { data: $storedJs })"))
-            pushMode(chatId, service.activeModeId(chatId))
-            service.sessionRuntimeMetadata(chatId)?.let { pushSessionConfigOptions(chatId, it, applyCurrentValues = false) }
+            if (cleanRequestId == null) {
+                pushMode(chatId, service.activeModeId(chatId))
+                service.sessionRuntimeMetadata(chatId)?.let { pushSessionConfigOptions(chatId, it, applyCurrentValues = false) }
+            }
             true
         }
         if (sent) return
@@ -145,7 +190,8 @@ private fun livePromptPayload(capture: LivePromptCapture): LivePromptPayload? = 
                 promptStartedAtMillis = capture.startedAtMillis,
                 contextTokensUsed = capture.contextTokensUsed,
                 contextWindowSize = capture.contextWindowSize
-            )
+            ),
+            senderAgentId = capture.senderAgentId
         )
     )
 }
@@ -156,7 +202,11 @@ internal fun AcpBridge.installConversationHistoryQueries() {
             ?.takeIf { it.chatId.isNotBlank() }
             ?: return@register
         scope.launch(Dispatchers.IO) {
-            attachChat(request.chatId, request.projectPath.ifBlank { service.project.basePath.orEmpty() })
+            attachChat(
+                request.chatId,
+                request.projectPath.ifBlank { service.project.basePath.orEmpty() },
+                request.requestId
+            )
         }
     }
 
@@ -166,77 +216,71 @@ internal fun AcpBridge.installConversationHistoryQueries() {
             scope.launch(Dispatchers.Default) {
                 // Capture/probe state is keyed by chatId, so two loads for the same
                 // chat must cover their entire replay lifecycle one at a time.
-                // Count queued loads too, so cleanup cannot let a new load bypass them.
-                val loadEntry = historyLoadMutexes.compute(chatId) { _, existing ->
-                    (existing ?: HistoryLoadMutexEntry()).also { it.references++ }
-                }!!
-                try {
-                    loadEntry.mutex.withLock {
-                        try {
-                            runCatching { AgentDockHistoryService.trimOversizedConversation(projectPath, conversationId) }
-                            val storedConversation = AgentDockHistoryService.loadConversationReplay(projectPath, conversationId)
-                            if (storedConversation != null) {
-                                pushConversationReplayLoaded(chatId, storedConversation)
+                withHistoryLoadLock(chatId) {
+                    try {
+                        val currentStatus = service.status(chatId)
+                        if (
+                            livePromptCaptures.containsKey(chatId) ||
+                            activeDelegationsByTarget.containsKey(chatId) ||
+                            currentStatus == AcpClientService.Status.Prompting ||
+                            currentStatus == AcpClientService.Status.Initializing
+                        ) {
+                            attachChat(chatId, projectPath)
+                            return@withHistoryLoadLock
+                        }
+                        runCatching { AgentDockHistoryService.trimOversizedConversation(projectPath, conversationId) }
+                        val storedConversation = AgentDockHistoryService.loadConversationReplay(projectPath, conversationId)
+                        if (storedConversation != null) {
+                            pushConversationReplayLoaded(chatId, storedConversation)
 
-                                val lastStoredSession = storedConversation.sessions.lastOrNull()
-                                    ?: throw IllegalStateException("Chat replay '$conversationId' is empty")
-                                pushSessionId(chatId, lastStoredSession.sessionId)
+                            val lastStoredSession = storedConversation.sessions.lastOrNull()
+                                ?: throw IllegalStateException("Chat replay '$conversationId' is empty")
+                            pushSessionId(chatId, lastStoredSession.sessionId)
 
-                                val probe = ReplayFreshnessProbe()
-                                replayFreshnessProbes[chatId] = probe
-                                suppressReplayForChatIds.add(chatId)
-                                try {
-                                    withTimeout(AcpBridge.START_AGENT_TIMEOUT) {
-                                        service.loadSession(
-                                            chatId = chatId,
-                                            adapterName = lastStoredSession.adapterName,
-                                            sessionId = lastStoredSession.sessionId
-                                        )
-                                    }
-                                } finally {
-                                    suppressReplayForChatIds.remove(chatId)
-                                    replayFreshnessProbes.remove(chatId)
-                                }
-                                probe.closeMessage()
-                                if (!livePromptCaptures.containsKey(chatId) &&
-                                    conversationWasContinuedElsewhere(probe, storedConversation)
-                                ) {
-                                    importConversationFromAgent(
-                                        chatId, projectPath, conversationId,
-                                        lastStoredSession.sessionId, lastStoredSession.adapterName
+                            val probe = ReplayFreshnessProbe()
+                            replayFreshnessProbes[chatId] = probe
+                            suppressReplayForChatIds.add(chatId)
+                            try {
+                                withTimeout(AcpBridge.START_AGENT_TIMEOUT) {
+                                    service.loadSession(
+                                        chatId = chatId,
+                                        adapterName = lastStoredSession.adapterName,
+                                        sessionId = lastStoredSession.sessionId
                                     )
-                                } else {
-                                    pushAdapters()
-                                    pushStatus(chatId, service.status(chatId).name.lowercase())
-                                    pushSessionId(chatId, service.sessionId(chatId))
                                 }
-                            } else {
-                                val sessionsChain = AgentDockHistoryService.getConversationSessions(projectPath, conversationId)
-                                if (sessionsChain.isEmpty()) {
-                                    throw IllegalStateException("Chat '$conversationId' not found")
-                                }
-                                val lastSession = sessionsChain.last()
+                            } finally {
+                                suppressReplayForChatIds.remove(chatId)
+                                replayFreshnessProbes.remove(chatId)
+                            }
+                            probe.closeMessage()
+                            if (!livePromptCaptures.containsKey(chatId) &&
+                                conversationWasContinuedElsewhere(probe, storedConversation)
+                            ) {
                                 importConversationFromAgent(
                                     chatId, projectPath, conversationId,
-                                    lastSession.sessionId, lastSession.adapterName,
-                                    lastSession.modeId
+                                    lastStoredSession.sessionId, lastStoredSession.adapterName
                                 )
+                            } else {
+                                pushAdapters()
+                                pushStatus(chatId, service.status(chatId).name.lowercase())
+                                pushSessionId(chatId, service.sessionId(chatId))
                             }
-                        } catch (e: Exception) {
-                            discardHistoryReplayCapture(chatId)
-                            pushStatus(chatId, "error")
-                            pushConversationError(chatId, e)
-                        }
-                    }
-                } finally {
-                    historyLoadMutexes.computeIfPresent(chatId) { _, current ->
-                        if (current !== loadEntry) {
-                            current
-                        } else if (--current.references == 0) {
-                            null
                         } else {
-                            current
+                            val sessionsChain = AgentDockHistoryService.getConversationSessions(projectPath, conversationId)
+                            if (sessionsChain.isEmpty()) {
+                                throw IllegalStateException("Chat '$conversationId' not found")
+                            }
+                            val lastSession = sessionsChain.last()
+                            importConversationFromAgent(
+                                chatId, projectPath, conversationId,
+                                lastSession.sessionId, lastSession.adapterName,
+                                lastSession.modeId
+                            )
                         }
+                    } catch (e: Exception) {
+                        discardHistoryReplayCapture(chatId)
+                        pushStatus(chatId, "error")
+                        pushConversationError(chatId, e)
                     }
                 }
             }

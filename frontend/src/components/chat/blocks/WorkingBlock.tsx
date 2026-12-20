@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ExploringBlock, ToolCallBlock, ToolCallEntry } from '../../../types/chat';
+import { ExploringBlock, RichContentBlock, ToolCallBlock, ToolCallEntry } from '../../../types/chat';
 import { ChevronRight, Move, Trash } from 'lucide-react';
 import { ReadActivity } from './ReadActivity';
 import { FetchActivity } from './FetchActivity';
@@ -22,6 +22,30 @@ interface Props {
   isOpen: boolean;
   isActivePrompt?: boolean;
   onImageClick?: (src: string) => void;
+}
+
+export function isWorkBlock(block: RichContentBlock | undefined): block is ExploringBlock | ToolCallBlock {
+  return block?.type === 'exploring'
+    || (block?.type === 'tool_call' && ['edit', 'delete', 'move'].includes(block.entry.kind ?? ''));
+}
+
+export function groupAssistantBlocks(blocks: RichContentBlock[]) {
+  const groups: Array<{ key: string; block: RichContentBlock; work?: Array<ExploringBlock | ToolCallBlock> }> = [];
+
+  for (let i = 0; i < blocks.length; i++) {
+    const current = blocks[i];
+
+    if (isWorkBlock(current)) {
+      const work = [current];
+      while (isWorkBlock(blocks[i + 1])) work.push(blocks[++i] as ExploringBlock | ToolCallBlock);
+      groups.push({ key: `work-${i - work.length + 1}`, block: current, work });
+      continue;
+    }
+
+    groups.push({ key: `block-${i}`, block: current });
+  }
+
+  return groups;
 }
 
 // Entry kinds with their own activity rows; all other kinds render as OtherActivity.

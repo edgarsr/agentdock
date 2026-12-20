@@ -52,6 +52,7 @@ import {
   CustomAcpStatusEvent,
   ModeEvent,
   PermissionRequestEvent,
+  PermissionResolvedEvent,
   ProjectBookmarksEvent,
   PromptLibraryEvent,
   SessionIdEvent,
@@ -244,6 +245,10 @@ export const ACPBridge = {
       window.dispatchEvent(new CustomEvent(EVENT_NAMES.PERMISSION, { detail: { request } }));
     };
 
+    window.__onPermissionResolved = (requestId) => {
+      window.dispatchEvent(new CustomEvent(EVENT_NAMES.PERMISSION_RESOLVED, { detail: { requestId } }));
+    };
+
     window.__onElicitationRequests = (chatId, requests) => {
       window.dispatchEvent(new CustomEvent(EVENT_NAMES.ELICITATIONS, { detail: { chatId, requests } }));
     };
@@ -430,6 +435,9 @@ export const ACPBridge = {
 
   onPermissionRequest: (callback: (e: CustomEvent<PermissionRequestEvent>) => void) => onBridgeEvent(EVENT_NAMES.PERMISSION, callback),
 
+  onPermissionResolved: (callback: (e: CustomEvent<PermissionResolvedEvent>) => void) =>
+    onBridgeEvent(EVENT_NAMES.PERMISSION_RESOLVED, callback),
+
   onElicitationRequests: (callback: (e: CustomEvent<ElicitationRequestsEvent>) => void) =>
     onBridgeEvent(EVENT_NAMES.ELICITATIONS, callback),
 
@@ -535,8 +543,8 @@ export const ACPBridge = {
   },
 
   /** Asks for the chat as the backend knows it, for a UI taking it over; the answer is [onChatAttached]. */
-  attachChat: (chatId: string, projectPath = '') => {
-    window.__attachChat?.(chatId, projectPath);
+  attachChat: (chatId: string, projectPath = '', requestId?: string) => {
+    window.__attachChat?.(chatId, projectPath, requestId);
   },
 
   deleteHistoryConversations: (projectPath: string, conversationIds: string[]) => {

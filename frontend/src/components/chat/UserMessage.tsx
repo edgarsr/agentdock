@@ -10,6 +10,8 @@ import { openFile } from '../../utils/openFile';
 import { copyPrompt } from '../../utils/promptClipboard';
 import { imageDataSrc } from '../../utils/toolCallImages';
 import { storedImageUrl } from '../../utils/imageUrls';
+import { useChatUi } from '../ChatLink';
+import { getAgentIcon } from '../tabbar/TabIcons';
 
 interface UserPromptBubbleProps {
   message: Message;
@@ -254,6 +256,10 @@ export const UserPromptBubble = memo(({ message, onImageClick, promptNumber, for
     );
   };
 
+  const { availableAgents } = useChatUi();
+  const senderAgent = message.senderAgentId
+    ? availableAgents.find((agent) => agent.id === message.senderAgentId)
+    : undefined;
   const showCollapseToggle = isLargeContent;
 
   const toggleExpanded = () => {
@@ -268,7 +274,15 @@ export const UserPromptBubble = memo(({ message, onImageClick, promptNumber, for
       <div className="user-message-bubble bg-accent rounded-[12px] group max-w-full px-4 pt-3 pb-4 text-foreground"
         style={{backgroundColor: 'var(--user-message-bg)',}}
       >
-        <div>
+        <div className={message.senderAgentId ? 'flex items-start gap-2' : undefined}>
+          {message.senderAgentId ? (
+            <Tooltip className="ml-[-4px]" variant="minimal" content={`Sent by ${senderAgent?.name || message.senderAgentId}`}>
+              <span className="mt-1 inline-flex shrink-0 opacity-85">
+                {getAgentIcon(message.senderAgentId, availableAgents, 'h-4 w-4')}
+              </span>
+            </Tooltip>
+          ) : null}
+          <div className="min-w-0 flex-1">
           <div className="relative brightness-[110%]">
             <div ref={contentRef}
               className={`break-words overflow-hidden transition-[max-height] duration-300 ease-in-out ${
@@ -301,6 +315,7 @@ export const UserPromptBubble = memo(({ message, onImageClick, promptNumber, for
               </button>
             </div>
           )}
+          </div>
         </div>
       </div>
 

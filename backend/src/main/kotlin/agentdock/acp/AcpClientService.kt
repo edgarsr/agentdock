@@ -145,6 +145,13 @@ class AcpClientService private constructor(val project: Project) {
     }
 
     @Volatile
+    internal var permissionResolvedHandler: ((String) -> Unit)? = null
+
+    fun setOnPermissionResolved(handler: (String) -> Unit) {
+        permissionResolvedHandler = handler
+    }
+
+    @Volatile
     internal var elicitationRequestsChangedHandler: ((String, Boolean) -> Unit)? = null
 
     /** [handler] receives the chat whose pending questions changed, and whether one was added. */
@@ -193,6 +200,7 @@ class AcpClientService private constructor(val project: Project) {
         callbackOwner = null
         logCallback = null
         permissionRequestHandler = null
+        permissionResolvedHandler = null
         elicitationRequestsChangedHandler = null
         sessionUpdateHandler = null
         availableCommandsHandler = null
@@ -480,7 +488,9 @@ class AcpClientService private constructor(val project: Project) {
         fun cancelPendingPermissions() {
             // Each request is removed before it completes, so one added meanwhile is never dropped unanswered.
             pendingRequests.keys.forEach { requestId ->
-                pendingRequests.remove(requestId)?.response?.complete(RequestPermissionResponse(RequestPermissionOutcome.Cancelled))
+                if (pendingRequests.remove(requestId)?.response?.complete(RequestPermissionResponse(RequestPermissionOutcome.Cancelled)) == true) {
+                    permissionResolvedHandler?.invoke(requestId)
+                }
             }
         }
 

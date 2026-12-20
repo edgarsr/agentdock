@@ -36,6 +36,12 @@ export interface ElicitationAnswerBlock { type: 'elicitation_answer'; text: stri
 // A stored prompt's image has an empty `data` and is served by `storedImageUrl(storedImage)`.
 export interface ImageBlock { type: 'image'; data: string; mimeType: string; isInline?: boolean; storedImage?: string; }
 export interface HtmlBlock { type: 'html'; path: string; }
+export interface AgentCallBlock {
+  type: 'agent_call';
+  targetChatId: string;
+  targetAgentId: string;
+  targetTitle: string;
+}
 export interface AudioBlock { type: 'audio'; data: string; mimeType: string; isInline?: boolean; }
 export interface VideoBlock { type: 'video'; data: string; mimeType: string; name?: string; path?: string; isInline?: boolean; }
 export interface FileBlock { type: 'file'; name: string; mimeType: string; data?: string; path?: string; isInline?: boolean; }
@@ -75,7 +81,7 @@ export interface PlanEntry {
 
 export interface PlanBlock { type: 'plan'; entries: PlanEntry[]; isReplay?: boolean; }
 
-export type RichContentBlock = TextBlock | ElicitationAnswerBlock | SteeringPromptBlock | ImageBlock | HtmlBlock | AudioBlock | VideoBlock | FileBlock | CodeReferenceBlock | QuoteBlock | ExploringBlock | ToolCallBlock | PlanBlock;
+export type RichContentBlock = TextBlock | ElicitationAnswerBlock | SteeringPromptBlock | ImageBlock | HtmlBlock | AgentCallBlock | AudioBlock | VideoBlock | FileBlock | CodeReferenceBlock | QuoteBlock | ExploringBlock | ToolCallBlock | PlanBlock;
 
 export interface MessageConfigOption {
   id: string;
@@ -91,6 +97,8 @@ export interface Message {
   contentBlocks?: RichContentBlock[];
   blocks?: RichContentBlock[];
   timestamp?: number;
+  /** Set when another agent sent this user prompt via built-in MCP. */
+  senderAgentId?: string;
   // Meta-information
   agentId?: string;
   agentName?: string;
@@ -213,6 +221,8 @@ export function isAgentRunnable(agent: AgentOption): boolean {
 export interface PermissionRequest {
   requestId: string;
   chatId?: string;
+  agentId?: string;
+  parentChatId?: string;
   title: string;
   options: { optionId: string; label: string; kind: string }[];
 }
@@ -333,20 +343,26 @@ export interface HistorySessionMeta {
   archived?: boolean;
   group?: string;
   hasNotes?: boolean;
+  parentChatId?: string;
+  createdByAgent?: string;
 }
 
 export interface ContentChunk {
   chatId: string;
   role: 'user' | 'assistant';
-  type: 'text' | 'elicitation_answer' | 'steering_prompt' | 'thinking' | 'image' | 'html' | 'audio' | 'video' | 'file' | 'code_ref' | 'quote' | 'tool_call' | 'tool_call_update' | 'plan' | 'prompt_done';
+  type: 'text' | 'elicitation_answer' | 'steering_prompt' | 'thinking' | 'image' | 'html' | 'agent_call' | 'audio' | 'video' | 'file' | 'code_ref' | 'quote' | 'tool_call' | 'tool_call_update' | 'plan' | 'prompt_done';
   text?: string;
   answers?: ElicitationAnswer[];
   blocks?: RichContentBlock[];
   timestamp?: number;
+  senderAgentId?: string;
   quote?: string;
   data?: string;
   storedImage?: string;
   path?: string;
+  targetChatId?: string;
+  targetAgentId?: string;
+  targetTitle?: string;
   name?: string;
   mimeType?: string;
   isInline?: boolean;
@@ -381,6 +397,9 @@ export interface ReplayContentBlock {
   data?: string;
   storedImage?: string;
   path?: string;
+  targetChatId?: string;
+  targetAgentId?: string;
+  targetTitle?: string;
   name?: string;
   mimeType?: string;
   isInline?: boolean;
@@ -409,6 +428,7 @@ export interface ReplayPromptEntry {
   blocks?: ReplayContentBlock[];
   events?: ReplayContentBlock[];
   assistantMeta?: ConversationAssistantMetadata;
+  senderAgentId?: string;
 }
 
 export interface ReplaySessionEntry {
@@ -429,6 +449,7 @@ export interface ConversationReplayLoadedPayload {
 /** A chat as the backend knows it, sent to a UI taking it over; its later events follow as usual. */
 export interface ChatAttachedPayload {
   chatId: string;
+  requestId?: string | null;
   data?: ConversationReplayData | null;
   /** The prompt the agent is still answering, stored like a finished one. */
   livePrompt?: { sessionId: string; adapterName: string; prompt: ReplayPromptEntry } | null;
@@ -727,7 +748,7 @@ declare global {
     __loadProjectBookmarks?: () => void;
     __saveProjectBookmarks?: (json: string) => void;
     __loadHistoryConversation?: (conversationId: string, projectPath: string, historyConversationId: string) => void;
-    __attachChat?: (chatId: string, projectPath: string) => void;
+    __attachChat?: (chatId: string, projectPath: string, requestId?: string) => void;
     __loginAgent?: (adapterId: string, methodId: string) => void;
     __logoutAgent?: (adapterId: string) => void;
     __cancelAgentAuth?: (adapterId: string) => void;
@@ -773,6 +794,7 @@ declare global {
     __onMode?: (chatId: string, modeId: string) => void;
     __onSessionConfigOptions?: (payload: SessionConfigOptionsPayload) => void;
     __onPermissionRequest?: (request: PermissionRequest) => void;
+    __onPermissionResolved?: (requestId: string) => void;
     __onElicitationRequests?: (chatId: string, requests: ElicitationRequest[]) => void;
     __onHistoryList?: (list: HistorySessionMeta[]) => void;
     __onHistoryDeleteResult?: (result: HistoryDeleteResultPayload) => void;

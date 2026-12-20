@@ -200,7 +200,7 @@ export function ToolOutputHtml({ item }: Props) {
   return (
     <div className="group relative w-full min-w-0 overflow-hidden rounded-[6px] mt-2 mb-4">
       <div
-        className={`absolute top-2 right-6 z-10 flex items-center gap-1 rounded-[6px] bg-background p-0.5 transition-opacity ${
+        className={`absolute top-2 right-6 z-10 flex items-center gap-1 rounded-[6px] bg-background py-0.5 px-1 transition-opacity ${
           showSource || copied
             ? 'opacity-100'
             : '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100'
@@ -210,7 +210,7 @@ export function ToolOutputHtml({ item }: Props) {
           <button
             type="button"
             onClick={() => setShowSource((prev) => !prev)}
-            className="rounded p-1 text-foreground-secondary hover:bg-background-secondary hover:text-foreground transition-colors"
+            className="rounded p-1.5 text-foreground-secondary hover:bg-background-secondary hover:text-foreground transition-colors"
             aria-label={showSource ? 'View preview' : 'View source'}
           >
             {showSource ? <Eye size={13} /> : <Code size={13} />}
@@ -220,7 +220,7 @@ export function ToolOutputHtml({ item }: Props) {
           <button
             type="button"
             onClick={handleCopyPath}
-            className="rounded p-1 text-foreground-secondary hover:bg-background-secondary hover:text-foreground transition-colors"
+            className="rounded p-1.5 text-foreground-secondary hover:bg-background-secondary hover:text-foreground transition-colors"
             aria-label="Copy path"
           >
             {copied ? <Check size={13} /> : <Copy size={13} />}
@@ -230,7 +230,7 @@ export function ToolOutputHtml({ item }: Props) {
           <button
             type="button"
             onClick={handleOpenInBrowser}
-            className="rounded p-1 text-foreground-secondary hover:bg-background-secondary hover:text-foreground transition-colors"
+            className="rounded p-1.5 text-foreground-secondary hover:bg-background-secondary hover:text-foreground transition-colors"
             aria-label="Open in browser"
           >
             <ExternalLink className="relative -top-px" size={13} />

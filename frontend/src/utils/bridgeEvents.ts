@@ -37,6 +37,7 @@ export interface ModeEvent { chatId: string; modeId: string; }
 export interface SessionConfigOptionsEvent { payload: SessionConfigOptionsPayload; }
 export interface AdaptersEvent { adapters: AgentOption[]; }
 export interface PermissionRequestEvent { request: PermissionRequest; }
+export interface PermissionResolvedEvent { requestId: string; }
 export interface ElicitationRequestsEvent { chatId: string; requests: ElicitationRequest[]; }
 export interface AvailableCommandsEvent { adapterId: string; commands: AvailableCommand[]; }
 export interface HistoryListEvent { list: HistorySessionMeta[]; }
@@ -84,6 +85,7 @@ export const EVENT_NAMES = {
   AVAILABLE_COMMANDS: 'acp-available-commands',
   USAGE_DATA: 'acp-usage-data',
   PERMISSION: 'acp-permission',
+  PERMISSION_RESOLVED: 'acp-permission-resolved',
   ELICITATIONS: 'acp-elicitations',
   HISTORY_LIST: 'history-list',
   HISTORY_DELETE_RESULT: 'history-delete-result',

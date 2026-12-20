@@ -18,6 +18,7 @@ internal fun AcpBridge.installServiceCallbacks() {
         service.setOnLogEntry { pushLogEntry(it) }
     }
     service.setOnPermissionRequest { pushPermissionRequest(it) }
+    service.setOnPermissionResolved { pushPermissionResolved(it) }
     service.setOnElicitationRequestsChanged { chatId, newRequest ->
         // Read the latest state under the same delivery lock as attachChat, including on removal.
         withChatDelivery(chatId) {

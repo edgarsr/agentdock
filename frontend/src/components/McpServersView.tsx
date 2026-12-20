@@ -12,15 +12,32 @@ import ConfirmationModal from './ConfirmationModal';
 import { DropdownSelect } from './ui/DropdownSelect';
 import { FormDialog } from './ui/FormDialog';
 
-const BUILT_IN_MCP_NAME = 'agent-dock';
+const BUILT_IN_MCP_NAME = 'Built-in MCP';
 
-const BUILT_IN_MCP_TOOLS: ReadonlyArray<{ name: string; description: string }> = [
-  { name: 'list_bookmarks', description: 'List project and chat bookmarks' },
-  { name: 'add_bookmark', description: 'Add a URL, file, prompt, or chat bookmark' },
-  { name: 'add_image_bookmark', description: 'Add a local image as a bookmark' },
-  { name: 'update_bookmark', description: 'Edit an existing bookmark' },
-  { name: 'remove_bookmark', description: 'Remove a bookmark from the chat' },
-  { name: 'render_html', description: 'Render HTML inline in the chat' },
+const BUILT_IN_MCP_FEATURES: ReadonlyArray<{
+  id: string;
+  title: string;
+  description: string;
+  tools: readonly string[];
+}> = [
+  {
+    id: 'bookmarks',
+    title: 'Bookmarks',
+    description: 'Let agents view project and chat bookmarks, and add, edit, or remove bookmarks in the current chat. Ask them to bookmark web URLs, files, local images, prompts, or links to other chats.',
+    tools: ['list_bookmarks', 'add_bookmark', 'add_image_bookmark', 'update_bookmark', 'remove_bookmark'],
+  },
+  {
+    id: 'html-preview',
+    title: 'HTML preview',
+    description: 'Let agents render HTML, CSS, JavaScript, or SVG inline inside a sandboxed preview in the chat, either generated on the fly or loaded from a local HTML file. Useful for UI mockups, diagrams, charts, and interactive visual explanations.',
+    tools: ['embed_html'],
+  },
+  {
+    id: 'agent-chats',
+    title: 'Agent-to-agent chats',
+    description: 'Let an agent search, read, or continue other chats in this project, or start a new chat with another installed agent, for example to get a second opinion, delegate a task, or let two agents resolve conflicting findings. Just mention the desired agent, model, mode, or reasoning effort in your prompt (otherwise your saved defaults are used). Agents only start or message another chat when you ask or agree.',
+    tools: ['list_agents', 'list_chats', 'read_chat', 'send_to_chat', 'start_chat', 'wait_for_chat'],
+  },
 ];
 
 function normalizeBuiltInMcp(settings?: Partial<BuiltInMcpSettings>): BuiltInMcpSettings {
@@ -99,6 +116,9 @@ export function McpServersView() {
   const [builtInMcp, setBuiltInMcp] = useState<BuiltInMcpSettings>(() =>
     normalizeBuiltInMcp(ACPBridge.getGlobalSettingsSnapshot()?.settings?.builtInMcp)
   );
+  const [notesPanelEnabled, setNotesPanelEnabled] = useState<boolean>(
+    () => ACPBridge.getGlobalSettingsSnapshot()?.settings?.notesPanelEnabled ?? true
+  );
   const [builtInDisabledDraft, setBuiltInDisabledDraft] = useState<Set<string> | null>(null);
   const [servers, setServers] = useState<McpServerConfig[]>(() => ACPBridge.getMcpServersSnapshot() ?? []);
   const [serversLoaded, setServersLoaded] = useState(() => ACPBridge.getMcpServersSnapshot() !== undefined);
@@ -113,6 +133,7 @@ export function McpServersView() {
   useEffect(() => {
     const cleanupGlobalSettings = ACPBridge.onGlobalSettings(e => {
       setBuiltInMcp(normalizeBuiltInMcp(e.detail?.payload?.settings?.builtInMcp));
+      setNotesPanelEnabled(e.detail?.payload?.settings?.notesPanelEnabled ?? true);
     });
     const cleanupServers = ACPBridge.onMcpServers(e => {
       const nextServers = e.detail.servers;
@@ -146,7 +167,10 @@ export function McpServersView() {
     ACPBridge.saveGlobalSettings({ builtInMcp: next });
   };
 
-  const enabledBuiltInToolCount = BUILT_IN_MCP_TOOLS.filter(t => !builtInMcp.disabledTools.includes(t.name)).length;
+  const enabledBuiltInFeatureCount = BUILT_IN_MCP_FEATURES.filter(
+    f => (f.id !== 'bookmarks' || notesPanelEnabled) &&
+      f.tools.some(name => !builtInMcp.disabledTools.includes(name))
+  ).length;
 
   const save = (updated: McpServerConfig[]) => {
     const nextSignatures = buildStatusSignatures(updated);
@@ -193,7 +217,7 @@ export function McpServersView() {
             <SectionListRow
               name={BUILT_IN_MCP_NAME}
               description={(
-                <StatusLine text={`HTTP / STDIO · ${enabledBuiltInToolCount}/${BUILT_IN_MCP_TOOLS.length} tools`} />
+                <StatusLine text={`HTTP / STDIO · ${enabledBuiltInFeatureCount}/${BUILT_IN_MCP_FEATURES.length} features`} />
               )}
               enabled={builtInMcp.enabled}
               onToggle={() => saveBuiltInMcp({ ...builtInMcp, enabled: !builtInMcp.enabled })}
@@ -247,10 +271,7 @@ export function McpServersView() {
             <Button
               onClick={() => {
                 if (!builtInDisabledDraft) return;
-                const disabledTools = BUILT_IN_MCP_TOOLS
-                  .map(tool => tool.name)
-                  .filter(name => builtInDisabledDraft.has(name));
-                saveBuiltInMcp({ ...builtInMcp, disabledTools });
+                saveBuiltInMcp({ ...builtInMcp, disabledTools: [...builtInDisabledDraft] });
                 setBuiltInDisabledDraft(null);
               }}
               variant="primary"
@@ -262,26 +283,34 @@ export function McpServersView() {
         )}
       >
         {builtInDisabledDraft ? (
-          <div className="flex flex-col gap-3">
-            {BUILT_IN_MCP_TOOLS.map(tool => {
-              const enabled = !builtInDisabledDraft.has(tool.name);
-              const toggleTool = () => {
+          <div className="flex flex-col gap-4 mx-2">
+            {BUILT_IN_MCP_FEATURES.map(feature => {
+              const unavailable = feature.id === 'bookmarks' && !notesPanelEnabled;
+              const enabled = !unavailable && feature.tools.some(name => !builtInDisabledDraft.has(name));
+              const toggleFeature = () => {
+                if (unavailable) return;
                 setBuiltInDisabledDraft(prev => {
                   if (!prev) return prev;
                   const next = new Set(prev);
-                  if (next.has(tool.name)) next.delete(tool.name);
-                  else next.add(tool.name);
+                  if (enabled) {
+                    feature.tools.forEach(name => next.add(name));
+                  } else {
+                    feature.tools.forEach(name => next.delete(name));
+                  }
                   return next;
                 });
               };
               return (
                 <SettingsCheckbox
-                  key={tool.name}
-                  title={tool.name}
-                  description={tool.description}
+                  key={feature.id}
+                  title={feature.title}
+                  description={unavailable
+                    ? `${feature.description} Requires "Enable Bookmarks and Notes Panel" in Settings.`
+                    : feature.description}
                   checked={enabled}
-                  onToggle={toggleTool}
-                  ariaLabel={`${enabled ? 'Disable' : 'Enable'} ${tool.name}`}
+                  disabled={unavailable}
+                  onToggle={toggleFeature}
+                  ariaLabel={`${enabled ? 'Disable' : 'Enable'} ${feature.title}`}
                 />
               );
             })}

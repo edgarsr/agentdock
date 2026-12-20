@@ -8,7 +8,10 @@ import agentdock.history.ForkConversationBase
 internal fun AcpBridge.beginLivePromptCapture(
     chatId: String,
     blocks: List<JsonObject>,
-    forkBase: ForkConversationBase?
+    forkBase: ForkConversationBase?,
+    senderAgentId: String? = null,
+    parentChatId: String? = null,
+    createdByAgent: String? = null
 ): String? {
     val projectPath = service.project.basePath.orEmpty()
     val sessionId = service.sessionId(chatId).orEmpty()
@@ -28,7 +31,10 @@ internal fun AcpBridge.beginLivePromptCapture(
         assistantMeta = buildAssistantMetadata(
             adapterName = adapterName,
             chatId = chatId
-        )
+        ),
+        senderAgentId = senderAgentId,
+        parentChatId = parentChatId,
+        createdByAgent = createdByAgent
     )
     livePromptCaptures.put(chatId, capture)?.let { previous ->
         synchronized(previous) {
@@ -110,7 +116,10 @@ internal fun AcpBridge.flushLivePromptCapture(
             startedAtMillis = capture.startedAtMillis,
             assistantMeta = capture.assistantMeta,
             contextTokensUsed = capture.contextTokensUsed,
-            contextWindowSize = capture.contextWindowSize
+            contextWindowSize = capture.contextWindowSize,
+            senderAgentId = capture.senderAgentId,
+            parentChatId = capture.parentChatId,
+            createdByAgent = capture.createdByAgent
         )
     }
 
@@ -137,7 +146,10 @@ internal fun AcpBridge.flushLivePromptCapture(
         blocks = snapshot.blocks,
         events = snapshot.events,
         assistantMeta = assistantMeta,
-        forkBase = snapshot.forkBase
+        forkBase = snapshot.forkBase,
+        senderAgentId = snapshot.senderAgentId,
+        parentChatId = snapshot.parentChatId,
+        createdByAgent = snapshot.createdByAgent
     )
     historyRevisions.merge(chatId, 1L, Long::plus)
 
@@ -176,5 +188,8 @@ private data class LivePromptCaptureSnapshot(
     val startedAtMillis: Long,
     val assistantMeta: ConversationAssistantMetadata?,
     val contextTokensUsed: Long?,
-    val contextWindowSize: Long?
+    val contextWindowSize: Long?,
+    val senderAgentId: String? = null,
+    val parentChatId: String? = null,
+    val createdByAgent: String? = null
 )

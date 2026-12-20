@@ -40,6 +40,8 @@ class AcpBridge(
     internal val changesStateDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     internal val promptJobs = ConcurrentHashMap<String, Job>()
+    /** Prompt jobs that have passed session preparation and reached `service.prompt(...)`. */
+    internal val promptDispatchedJobs: MutableSet<Job> = ConcurrentHashMap.newKeySet()
     internal val lastStatusByChatId = ConcurrentHashMap<String, String>()
     internal val awaitingBackgroundOutput = ConcurrentHashMap<String, String>()
     internal val downloadStatuses = ConcurrentHashMap<String, String>()
@@ -73,6 +75,8 @@ class AcpBridge(
     internal val fullOutputToolCallKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
     internal val emittedTodoPlanKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
     internal val pendingHtmlPreviews = ConcurrentHashMap<String, MutableList<String>>()
+    internal val activeDelegationsByTarget = ConcurrentHashMap<String, DelegatedTurn>()
+    internal val recentDelegationsByKey = ConcurrentHashMap<Pair<String, String>, DelegatedTurn>()
 
     internal val cli = AcpBridgeCli(service.project, host::openTerminal)
 
@@ -90,6 +94,9 @@ class AcpBridge(
             if (project.isDisposed) return
             activeByProject[project]?.emitHtmlPreview(chatId, path)
         }
+
+        internal fun activeFor(project: Project): AcpBridge? =
+            if (project.isDisposed) null else activeByProject[project]
     }
 
     fun install() {

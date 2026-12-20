@@ -11,6 +11,7 @@ import { TabTitleInput } from './components/tabbar/TabTitleInput';
 import { useHistoryGroupNav } from './components/history/useHistoryGroupNav';
 import ConfirmationModal from './components/ConfirmationModal';
 import { DetailsSidebarContext } from './components/chat/SessionDetails';
+import { ChatUiContext } from './components/ChatLink';
 import { StartupPlaceholder } from './components/StartupPlaceholder';
 import { useAppController } from './hooks/app/useAppController';
 import { useAppLayout } from './hooks/app/useAppLayout';
@@ -283,9 +284,15 @@ function App() {
     };
   }, [detailsElement, chats, historyList, openConversation]);
 
+  const chatUiContext = useMemo(
+    () => ({ availableAgents, openConversation }),
+    [availableAgents, openConversation]
+  );
+
   if (!settingsLoaded || !workspaceLoaded) return <StartupPlaceholder />;
 
   return (
+    <ChatUiContext.Provider value={chatUiContext}>
     <div
       className={`relative h-full min-w-[320px] bg-background text-foreground overflow-hidden flex ${sidebarEnabled ? 'flex-row' : 'flex-col'} ${!sidebarEnabled || isWide ? '[--content-top-inset:1rem]' : ''} ${userMessageDetailsHoverOnly ? '[--user-message-details-opacity:0]' : ''}`}
     >
@@ -494,6 +501,7 @@ function App() {
         onCancel={handleCancelAgentSwitch}
       />
     </div>
+    </ChatUiContext.Provider>
   );
 }
 

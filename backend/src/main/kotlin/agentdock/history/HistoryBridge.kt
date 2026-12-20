@@ -334,10 +334,7 @@ class HistoryBridge(
         }
     }
 
-    private fun pushHistoryList(jsonArray: String) {
-        val escaped = jsonArray.jsStringLiteral()
-        host.eval(jsCallback("__onHistoryList", "JSON.parse($escaped)"))
-    }
+    private fun pushHistoryList(jsonArray: String) = pushHistoryList(host, jsonArray)
 
     private fun pushDeleteResult(result: DeleteHistoryResultPayload) {
         val escaped = permissiveJson.encodeToString(result).jsStringLiteral()
@@ -368,6 +365,17 @@ class HistoryBridge(
                     updatedBookmarks = bookmarks
                 )
             )
+        }
+
+        private fun pushHistoryList(host: BridgeHost, jsonArray: String) {
+            val escaped = jsonArray.jsStringLiteral()
+            host.eval(jsCallback("__onHistoryList", "JSON.parse($escaped)"))
+        }
+
+        fun pushProjectHistoryList(project: Project, projectPath: String?) {
+            if (project.isDisposed) return
+            val sessions = HistorySyncService.getHistoryList(projectPath)
+            pushHistoryList(BridgeHost.getInstance(project), permissiveJson.encodeToString(sessions))
         }
     }
 }

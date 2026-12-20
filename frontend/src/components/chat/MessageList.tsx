@@ -1,8 +1,14 @@
 import type * as React from 'react';
 import { useLayoutEffect, useRef, memo, useState, useMemo, useEffect, useCallback } from 'react';
 import type { MutableRefObject, ReactNode } from 'react';
-import { Message, RichContentBlock, ExploringBlock, PlanBlock, AgentOption } from '../../types/chat';
+import { Message, AgentOption } from '../../types/chat';
 import { promptPreview } from '../../utils/promptBookmarks';
+import {
+  EARLIER_PROMPTS_BATCH_SIZE,
+  computeVisibleMessageCutoff,
+  countUserMessages,
+  dedupeAgentCallOverrides,
+} from './visibleMessages';
 import { UserMessage, formatPromptTime, userMessageImages } from './UserMessage';
 import { AssistantMessage, assistantMessageImages } from './AssistantMessage';
 import { ChatLoadingIndicator } from './ChatLoadingIndicator';
@@ -13,7 +19,6 @@ import { QuoteSelectionButton } from './QuoteSelectionButton';
 
 const BOTTOM_PIN_THRESHOLD_PX = 10;
 const READ_ACK_THRESHOLD_PX = 48;
-const EARLIER_PROMPTS_BATCH_SIZE = 20;
 /** The prompt navigation shows only while the chat content stays 12px clear of its widest dash, which ends at 24px. */
 const NAVIGATION_CONTENT_MIN_LEFT_PX = 36;
 
@@ -25,30 +30,6 @@ function PromptTooltip({ message, number }: { message: Message; number: number }
       <div className="mt-1">{promptPreview(message)}</div>
     </>
   );
-}
-
-function countUserMessages(messages: Message[], endExclusive: number): number {
-  let count = 0;
-  for (let i = 0; i < endExclusive; i++) {
-    if (messages[i].role === 'user') count++;
-  }
-  return count;
-}
-
-function expandCutoffByPromptCount(messages: Message[], cutoffIndex: number, promptCount: number): number {
-  if (promptCount <= 0 || cutoffIndex <= 0) return cutoffIndex;
-
-  let remainingPrompts = promptCount;
-  let nextCutoffIndex = cutoffIndex;
-
-  while (nextCutoffIndex > 0 && remainingPrompts > 0) {
-    nextCutoffIndex--;
-    if (messages[nextCutoffIndex].role === 'user') {
-      remainingPrompts--;
-    }
-  }
-
-  return nextCutoffIndex;
 }
 
 /** An image in the chat: its address, its message and its order among the same addresses in that message. */
@@ -191,77 +172,10 @@ function MessageList({
   }, [isHistoryReplaying]);
 
   const { visibleMessages, hiddenCount, hiddenPromptCount } = useMemo(() => {
-    if (messages.length <= 6) {
-      return { visibleMessages: messages, hiddenCount: 0, hiddenPromptCount: 0 };
-    }
-
-    const SYMBOL_LIMIT = 20000;
-    
-    // Safely estimate block size without counting base64 media
-    const getBlockSize = (block: RichContentBlock): number => {
-      if (!block) return 0;
-      if (['image', 'audio', 'video', 'file'].includes(block.type)) {
-        return 500; // Fixed weight for media/files
-      }
-      if (block.type === 'code_ref') {
-        return 50;
-      }
-      if (block.type === 'quote') {
-        return block.quote.length;
-      }
-      if (block.type === 'text' || block.type === 'elicitation_answer') {
-        return (block as any).text?.length || 0;
-      }
-      if (block.type === 'steering_prompt') {
-        return block.blocks.reduce((size, inner) => size + getBlockSize(inner), 0);
-      }
-      // Fixed weight per tool call: their collapsed rows mount the raw JSON, results and diffs only on expand
-      if (block.type === 'exploring') {
-        return 100 * ((block as ExploringBlock).entries?.length ?? 0);
-      }
-      if (block.type === 'tool_call') {
-        return 100;
-      }
-      if (block.type === 'plan') {
-         const plan = block as PlanBlock;
-         return plan.entries ? JSON.stringify(plan.entries).length : 0;
-      }
-      return 0;
-    };
-
-    const getMessageSize = (msg: Message) => {
-      let size = (msg.content || '').length;
-      const allBlocks = [...(msg.blocks || []), ...(msg.contentBlocks || [])];
-      for (const b of allBlocks) {
-        size += getBlockSize(b);
-      }
-      return size;
-    };
-
-    let totalSize = 0;
-    let cutoffIndex = 0;
-    
-    // Go backwards from newest to oldest
-    for (let i = messages.length - 1; i >= 0; i--) {
-      // Always show at least the last 6 messages (ensures last 3 full interactions are visible)
-      if (i >= messages.length - 6) {
-        totalSize += getMessageSize(messages[i]);
-        continue;
-      }
-      
-      const size = getMessageSize(messages[i]);
-      if (totalSize + size > SYMBOL_LIMIT) {
-        cutoffIndex = i + 1;
-        // Replies show with their prompt.
-        while (cutoffIndex > 0 && messages[cutoffIndex].role !== 'user') cutoffIndex--;
-        break;
-      }
-      totalSize += size;
-    }
+    const revealedCutoffIndex = computeVisibleMessageCutoff(messages, revealedPromptCount);
 
     // While the user reads further up, the messages shown stay, so that the text does not jump.
     const firstShownIndex = messages.findIndex((message) => message.id === firstShownIdRef.current);
-    const revealedCutoffIndex = expandCutoffByPromptCount(messages, cutoffIndex, revealedPromptCount);
     const effectiveCutoffIndex = !followBottomRef.current && !isHistoryReplaying && firstShownIndex >= 0
       ? Math.min(revealedCutoffIndex, firstShownIndex) : revealedCutoffIndex;
     firstShownIdRef.current = messages[effectiveCutoffIndex]?.id;
@@ -569,6 +483,8 @@ function MessageList({
     setRevealedPromptCount(0);
   }, [messages, isSending, isHistoryReplaying]);
 
+  const dedupedById = useMemo(() => dedupeAgentCallOverrides(messages), [messages]);
+
   const lastMessage = messages[messages.length - 1];
 
   return (
@@ -663,7 +579,7 @@ function MessageList({
             return (
               <AssistantMessage 
                 key={message.id} 
-                message={message}
+                message={dedupedById?.get(message.id) ?? message}
                 onImageClick={handleImageClick}
                 hasFollowingMessage={!isLast}
                 agentIconPath={resolvedAgentIconPath}

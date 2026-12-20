@@ -409,7 +409,9 @@ internal object HistorySyncService {
                         pinned = conversation.pinned,
                         archived = conversation.archived,
                         group = conversation.group,
-                        hasNotes = hasNotes
+                        hasNotes = hasNotes,
+                        parentChatId = conversation.parentChatId,
+                        createdByAgent = conversation.createdByAgent
                     )
                 }
                 val visibleSessions = conversation.sessions.filter { session ->
@@ -438,7 +440,9 @@ internal object HistorySyncService {
                     pinned = conversation.pinned,
                     archived = conversation.archived,
                     group = conversation.group,
-                    hasNotes = hasNotes
+                    hasNotes = hasNotes,
+                    parentChatId = conversation.parentChatId,
+                    createdByAgent = conversation.createdByAgent
                 )
             }.sortedWith(compareByDescending<SessionMeta> { it.pinned }.thenByDescending { it.updatedAt })
     }

@@ -26,7 +26,9 @@ data class SessionMeta(
     val pinned: Boolean = false,
     val archived: Boolean = false,
     val group: String? = null,
-    val hasNotes: Boolean = false
+    val hasNotes: Boolean = false,
+    val parentChatId: String? = null,
+    val createdByAgent: String? = null
 )
 
 @Serializable
@@ -58,7 +60,8 @@ data class ConversationAssistantMetadata(
 data class ConversationPromptReplayEntry(
     val blocks: List<JsonObject> = emptyList(),
     val events: List<JsonObject> = emptyList(),
-    val assistantMeta: ConversationAssistantMetadata? = null
+    val assistantMeta: ConversationAssistantMetadata? = null,
+    val senderAgentId: String? = null
 )
 
 @Serializable
@@ -131,7 +134,9 @@ internal data class HistoryConversationIndexEntry(
     val sessions: List<HistorySessionIndexEntry> = emptyList(),
     /** Timestamps for conversations persisted from notes/bookmarks before any agent session exists. */
     val createdAt: Long? = null,
-    val updatedAt: Long? = null
+    val updatedAt: Long? = null,
+    val parentChatId: String? = null,
+    val createdByAgent: String? = null
 )
 
 @Serializable

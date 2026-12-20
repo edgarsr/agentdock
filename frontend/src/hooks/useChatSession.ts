@@ -426,10 +426,12 @@ export function useChatSession({
       const chunk = e.detail.chunk;
       if (chunk.chatId !== conversationId) return;
       enqueueChunk(chunk);
-      if (chunk.type === 'prompt_done') {
+      if (chunk.role === 'user') {
+        markFlushUnscheduled();
+        applyBufferedChunks('user-chunk');
+      } else if (chunk.type === 'prompt_done') {
         markFlushUnscheduled();
         applyBufferedChunks('prompt-done');
-        ACPBridge.requestHistoryList();
       }
     });
 
@@ -444,7 +446,7 @@ export function useChatSession({
     // Replaces what the chat showed: events the backend sent before the snapshot are part of it.
     const unsubChatAttached = ACPBridge.onChatAttached((e) => {
       const payload = e.detail.payload;
-      if (payload.chatId !== conversationId) return;
+      if (payload.chatId !== conversationId || payload.requestId) return;
       clearBufferedChunks();
       if (payload.data) setHistoryMessages(buildReplayMessages(payload.data));
       const livePrompt = payload.livePrompt?.prompt;
@@ -466,6 +468,9 @@ export function useChatSession({
         setIsSending(false);
       } else {
         setStatus(s);
+        if (s === 'prompting') {
+          setIsSending(true);
+        }
       }
 
       if (s === 'ready' || s === 'error') {
@@ -522,10 +527,12 @@ export function useChatSession({
       if (!isQueuedPromptRef.current) handleReportedModeChange(e.detail.modeId);
     });
 
-    // Permission request - filter by chatId when available
+    // Permission request - accept own chat requests and requests delegated from this chat
     const unsubPermission = ACPBridge.onPermissionRequest((e) => {
       const req = e.detail.request as PermissionRequest;
-      if (req.chatId && req.chatId !== conversationId) return;
+      const isOwn = !req.chatId || req.chatId === conversationId;
+      const isDelegated = Boolean(req.parentChatId && req.parentChatId === conversationId);
+      if (!isOwn && !isDelegated) return;
       if (approvalMode === 'auto') {
         const approveOption = findAutoApproveOption(req);
         if (approveOption && respondToPermission(req, approveOption.optionId)) {
@@ -536,6 +543,13 @@ export function useChatSession({
       setPermissionQueue((prev) => (prev.some((queued) => queued.requestId === req.requestId) ? prev : [...prev, req]));
     });
 
+    const unsubPermissionResolved = ACPBridge.onPermissionResolved((e) => {
+      const resolvedId = e.detail.requestId;
+      setPermissionQueue((prev) => prev.some((queued) => queued.requestId === resolvedId)
+        ? prev.filter((queued) => queued.requestId !== resolvedId)
+        : prev);
+    });
+
     return () => {
       unsubContent();
       unsubConversationReplayLoaded();
@@ -544,6 +558,7 @@ export function useChatSession({
       unsubSessionId();
       unsubMode();
       unsubPermission();
+      unsubPermissionResolved();
     };
   }, [
     conversationId,

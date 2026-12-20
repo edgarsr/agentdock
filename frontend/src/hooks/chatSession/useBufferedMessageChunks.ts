@@ -3,7 +3,7 @@ import { ContentChunk, Message } from '../../types/chat';
 import { applyChunks, closeAllStreamingThinking } from './messageProcessing';
 
 type UseBufferedMessageChunksArgs = {
-  setHistoryMessages: Dispatch<SetStateAction<Message[]>>;
+  setHistoryMessages?: Dispatch<SetStateAction<Message[]>>;
   setLiveMessages: Dispatch<SetStateAction<Message[]>>;
 };
 
@@ -21,7 +21,7 @@ export function useBufferedMessageChunks({
 
     // Buffered chunks are always live agent output; stored conversations are applied
     // to history messages in one piece when the replay payload arrives.
-    if (reason === 'status-ready') {
+    if (reason === 'status-ready' && setHistoryMessages) {
       setHistoryMessages(closeAllStreamingThinking);
     }
 

@@ -105,7 +105,8 @@ function applyOneChunk(messages: Message[], chunk: ContentChunk): Message[] {
       id: nextMessageId(chunk.role),
       role: chunk.role,
       content: plainTextFromBlocks(blocks),
-      timestamp: chunk.isReplay ? undefined : Date.now()
+      timestamp: chunk.isReplay ? undefined : (chunk.timestamp ?? Date.now()),
+      ...(chunk.role === 'user' && chunk.senderAgentId ? { senderAgentId: chunk.senderAgentId } : {}),
     };
     if (chunk.role === 'assistant') {
       newMsg.contentBlocks = blocks;
@@ -167,10 +168,10 @@ function applyOneChunk(messages: Message[], chunk: ContentChunk): Message[] {
         }]
       });
     }
-  } else if (chunk.type === 'image' || chunk.type === 'html' || chunk.type === 'audio' || chunk.type === 'video'
+  } else if (chunk.type === 'image' || chunk.type === 'html' || chunk.type === 'agent_call' || chunk.type === 'audio' || chunk.type === 'video'
       || chunk.type === 'file' || chunk.type === 'code_ref' || chunk.type === 'quote' || chunk.type === 'elicitation_answer'
       || chunk.type === 'steering_prompt') {
-    if (chunk.type === 'elicitation_answer' || chunk.type === 'steering_prompt' || chunk.type === 'html') closeStreamingExploring(blocks);
+    if (chunk.type === 'elicitation_answer' || chunk.type === 'steering_prompt' || chunk.type === 'html' || chunk.type === 'agent_call') closeStreamingExploring(blocks);
     blocks.push(...buildBlocks(chunk));
   } else if (chunk.type === 'tool_call') {
     handleToolCall(blocks, lastBlock, chunk);
@@ -208,6 +209,13 @@ function buildBlocks(chunk: ContentChunk): RichContentBlock[] {
       return [{ type: 'image', data: chunk.data!, mimeType: chunk.mimeType!, isInline: chunk.isInline, storedImage: chunk.storedImage } as any];
     case 'html':
       return chunk.path ? [{ type: 'html', path: chunk.path }] : [];
+    case 'agent_call':
+      return chunk.targetChatId ? [{
+        type: 'agent_call',
+        targetChatId: chunk.targetChatId,
+        targetAgentId: chunk.targetAgentId || '',
+        targetTitle: chunk.targetTitle || '',
+      }] : [];
     case 'audio':
       return [{ type: 'audio', data: chunk.data!, mimeType: chunk.mimeType! } as any];
     case 'video':

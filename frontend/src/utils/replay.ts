@@ -23,6 +23,7 @@ const ASSISTANT_EVENT_TYPES = new Set([
   'thinking',
   'image',
   'html',
+  'agent_call',
   'audio',
   'video',
   'file',
@@ -94,6 +95,9 @@ function replayAssistantChunks(prompt: ReplayPromptEntry, promptKey: string): Co
       timestamp: event.timestamp,
       data: event.data,
       path: event.path,
+      targetChatId: event.targetChatId,
+      targetAgentId: event.targetAgentId,
+      targetTitle: event.targetTitle,
       name: event.name,
       mimeType: event.mimeType,
       toolCallId,
@@ -172,7 +176,7 @@ function promptDoneChunk(prompt: ReplayPromptEntry): ContentChunk | null {
 }
 
 /** A [live] prompt is the one the agent is still answering: its assistant message stays open. */
-function buildPromptMessages(prompt: ReplayPromptEntry, key: string, live = false): Message[] {
+export function buildTurnMessages(prompt: ReplayPromptEntry, key: string, live = false): Message[] {
   const messages: Message[] = [];
   const promptKey = `replay-${key}`;
 
@@ -185,6 +189,7 @@ function buildPromptMessages(prompt: ReplayPromptEntry, key: string, live = fals
         ...message,
         id: messageIndex === 0 ? `replay-user-${key}` : `replay-user-${key}-${messageIndex}`,
         timestamp: prompt.assistantMeta?.promptStartedAtMillis,
+        senderAgentId: messageIndex === 0 ? prompt.senderAgentId : undefined,
       });
     });
   }
@@ -220,7 +225,7 @@ function buildPromptMessages(prompt: ReplayPromptEntry, key: string, live = fals
 
 /** The prompt the agent is still answering, for a UI taking the chat over; its later events continue it. */
 export function buildLivePromptMessages(prompt: ReplayPromptEntry): Message[] {
-  return buildPromptMessages(prompt, 'live', true);
+  return buildTurnMessages(prompt, 'live', true);
 }
 
 /** The stored conversation followed by the prompt the agent is still answering. */
@@ -245,7 +250,7 @@ export function buildReplayMessages(data: ConversationReplayData): Message[] {
   const messages: Message[] = [];
   (data.sessions || []).forEach((session, sessionIndex) => {
     (session.prompts || []).forEach((prompt, promptIndex) => {
-      messages.push(...buildPromptMessages(prompt, `${sessionIndex}-${promptIndex}`));
+      messages.push(...buildTurnMessages(prompt, `${sessionIndex}-${promptIndex}`));
     });
   });
   return messages;

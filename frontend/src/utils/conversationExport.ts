@@ -7,7 +7,12 @@ import type { Message, PlanBlock, RichContentBlock } from '../types/chat';
 import { storedImageUrl } from './imageUrls';
 import { imageDataSrc } from './toolCallImages';
 
-const messageProviders = new Map<string, () => Message[]>();
+type ExportProvider = {
+  getMessages: () => Message[];
+  getAgentNames?: () => ReadonlyMap<string, string>;
+};
+
+const messageProviders = new Map<string, ExportProvider>();
 let exporting: ReadonlySet<string> = new Set();
 const listeners = new Set<() => void>();
 
@@ -29,19 +34,26 @@ export const useExportingConversations = (): ReadonlySet<string> =>
   useSyncExternalStore(subscribe, () => exporting);
 
 /** Registers [getMessages] for the open chat [conversationId]; returns the unsubscribe. */
-export function registerConversationExport(conversationId: string, getMessages: () => Message[]): () => void {
-  messageProviders.set(conversationId, getMessages);
-  return () => { if (messageProviders.get(conversationId) === getMessages) messageProviders.delete(conversationId); };
+export function registerConversationExport(
+  conversationId: string,
+  getMessages: () => Message[],
+  getAgentNames?: () => ReadonlyMap<string, string>
+): () => void {
+  const provider: ExportProvider = { getMessages, getAgentNames };
+  messageProviders.set(conversationId, provider);
+  return () => { if (messageProviders.get(conversationId) === provider) messageProviders.delete(conversationId); };
 }
 
 /** Asks the open chat [conversationId] to save itself as an HTML file titled [title]. */
 export function requestConversationExport(conversationId: string, title: string): void {
-  const messages = !exporting.has(conversationId) ? messageProviders.get(conversationId)?.() : undefined;
+  const provider = !exporting.has(conversationId) ? messageProviders.get(conversationId) : undefined;
+  const messages = provider?.getMessages();
   if (!messages) return;
+  const agentNames = provider?.getAgentNames?.();
   setExporting(conversationId, true);
   // Let the UI paint the spinner before synchronous Markdown rendering runs.
   requestAnimationFrame(() => setTimeout(() => {
-    void exportConversationHtml(title, messages).catch(() => {}).finally(() => setExporting(conversationId, false));
+    void exportConversationHtml(title, messages, agentNames).catch(() => {}).finally(() => setExporting(conversationId, false));
   }, 0));
 }
 
@@ -49,8 +61,12 @@ export function requestConversationExport(conversationId: string, title: string)
  * Saves the conversation as one HTML file readable outside the IDE: the prompts and the replies without tool calls
  * and thinking, with the images in the file, in the current theme and content width, printed in light colors.
  */
-export async function exportConversationHtml(title: string, messages: Message[]): Promise<void> {
-  const body = messages.map(messageHtml).filter(Boolean).join('\n');
+export async function exportConversationHtml(
+  title: string,
+  messages: Message[],
+  agentNames?: ReadonlyMap<string, string>
+): Promise<void> {
+  const body = messages.map((message) => messageHtml(message, agentNames)).filter(Boolean).join('\n');
   const doc = new DOMParser().parseFromString(`<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>${escapeHtml(title)}</title><style>${themeVariables()}\n${markdownCss}\n${exportCss}</style></head>
 <body><h1 class="title">${escapeHtml(title)}</h1>\n${body}</body></html>`, 'text/html');
@@ -65,7 +81,7 @@ function themeVariables(): string {
   return `:root {\n${variables.map((name) => `${name}: ${style.getPropertyValue(name).trim()};`).join('\n')}\n}`;
 }
 
-function messageHtml(message: Message): string {
+function messageHtml(message: Message, agentNames?: ReadonlyMap<string, string>): string {
   const user = message.role === 'user';
   const blocks = user ? message.blocks : message.contentBlocks?.length ? message.contentBlocks : message.blocks;
   const content = blocks?.length
@@ -73,7 +89,10 @@ function messageHtml(message: Message): string {
     : message.content.trim() && (user ? bubble(escapeHtml(message.content)) : markdownBody(message.content));
   if (!content) return '';
   const time = user ? formatTimestamp(message.timestamp) : '';
-  const role = `${user ? 'User' : message.agentName || 'Assistant'}${time ? ` ${time}` : ''}`;
+  const senderLabel = user
+    ? (message.senderAgentId ? agentNames?.get(message.senderAgentId) || message.senderAgentId : 'User')
+    : message.agentName || 'Assistant';
+  const role = `${senderLabel}${time ? ` ${time}` : ''}`;
   return `<div class="message"><div class="role">${escapeHtml(role)}</div>${content}</div>`;
 }
 

@@ -2,6 +2,13 @@ package agentdock.mcp
 
 import agentdock.acp.AcpBridge
 import agentdock.acp.AcpNodeRuntimeResolver
+import agentdock.acp.McpAgentChatOutcome
+import agentdock.acp.listAgents
+import agentdock.acp.listChats
+import agentdock.acp.readChat
+import agentdock.acp.sendToChat
+import agentdock.acp.startChat
+import agentdock.acp.waitForChat
 import agentdock.history.HistoryBridge
 import agentdock.history.HistoryImageStore
 import agentdock.history.HistoryReplayStore
@@ -27,6 +34,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -201,11 +209,15 @@ internal class BuiltInMcpServer : Disposable {
         val requestedVersion = params?.get("protocolVersion").stringOrNull()?.takeIf(String::isNotBlank)
         val enabled = enabledTools(GlobalSettingsStore.load()).mapNotNull { it["name"].stringOrNull() }.toSet()
         val instructions = buildList {
-            if (enabled.any { it != "render_html" }) {
+            add("MCP server provided by Agent Dock, the JetBrains IDE GUI plugin through which the user is communicating with you over ACP (Agent Client Protocol).")
+            if (enabled.any { it in BOOKMARK_TOOL_NAMES }) {
                 add("Manages bookmarks in the active chat. Read bookmarks when the user references them; only add, update, or remove bookmarks when the user asks.")
             }
-            if ("render_html" in enabled) {
-                add("Can render self-contained HTML inline in the chat via render_html.")
+            if ("embed_html" in enabled) {
+                add("Can embed self-contained HTML inline in the chat via embed_html.")
+            }
+            if (enabled.any { it in AGENT_CHAT_TOOL_NAMES }) {
+                add("Can inspect or communicate with other chats and agents in this project. You may suggest consulting another agent or chat to the user, but only call send_to_chat or start_chat when the user explicitly asks or agrees.")
             }
         }.joinToString(" ")
         return buildJsonObject {
@@ -232,7 +244,13 @@ internal class BuiltInMcpServer : Disposable {
             name == "add_image_bookmark" -> addImageBookmark(binding, args)
             name == "update_bookmark" -> updateBookmark(binding, args)
             name == "remove_bookmark" -> removeBookmark(binding, args)
-            name == "render_html" -> renderHtml(binding, args)
+            name == "embed_html" -> renderHtml(binding, args)
+            name == "list_agents" -> withBridge(binding) { it.listAgents() }
+            name == "list_chats" -> listChats(binding, args)
+            name == "read_chat" -> readChat(binding, args)
+            name == "send_to_chat" -> sendToChat(binding, args)
+            name == "start_chat" -> startChat(binding, args)
+            name == "wait_for_chat" -> waitForChat(binding, args)
             else -> ToolResult("Unknown tool: $name", isError = true)
         }
         return buildJsonObject {
@@ -343,6 +361,59 @@ internal class BuiltInMcpServer : Disposable {
             put("path", canonicalPath)
         }
         return ToolResult(payload.toString())
+    }
+
+    private fun withBridge(binding: SessionBinding, action: (AcpBridge) -> McpAgentChatOutcome): ToolResult {
+        val bridge = AcpBridge.activeFor(binding.project)
+            ?: return ToolResult("Project UI bridge is not active.", isError = true)
+        val outcome = action(bridge)
+        return ToolResult(outcome.text, outcome.isError)
+    }
+
+    private fun listChats(binding: SessionBinding, args: JsonObject): ToolResult {
+        val query = args["query"].stringOrNull()
+        val limit = args["limit"].intOrNull()
+        return withBridge(binding) { it.listChats(binding.projectPath, binding.conversationId, query, limit) }
+    }
+
+    private fun readChat(binding: SessionBinding, args: JsonObject): ToolResult {
+        val chatId = args["chat_id"].stringOrNull()?.trim().orEmpty()
+        if (chatId.isEmpty()) return ToolResult("'chat_id' is required.", isError = true)
+        val fromTurn = args["from_turn"].intOrNull()
+        val toTurn = args["to_turn"].intOrNull()
+        return withBridge(binding) { it.readChat(binding.projectPath, chatId, fromTurn, toTurn) }
+    }
+
+    private fun sendToChat(binding: SessionBinding, args: JsonObject): ToolResult {
+        val chatId = args["chat_id"].stringOrNull()?.trim().orEmpty()
+        val prompt = args["prompt"].stringOrNull()?.trim().orEmpty()
+        if (chatId.isEmpty()) return ToolResult("'chat_id' is required.", isError = true)
+        if (prompt.isEmpty()) return ToolResult("'prompt' is required and cannot be blank.", isError = true)
+        val model = args["model"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        val mode = args["mode"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        val reasoningEffort = args["reasoning_effort"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        return withBridge(binding) {
+            it.sendToChat(binding.projectPath, binding.conversationId, chatId, prompt, model, mode, reasoningEffort)
+        }
+    }
+
+    private fun startChat(binding: SessionBinding, args: JsonObject): ToolResult {
+        val agent = args["agent"].stringOrNull()?.trim().orEmpty()
+        val prompt = args["prompt"].stringOrNull()?.trim().orEmpty()
+        if (agent.isEmpty()) return ToolResult("'agent' is required.", isError = true)
+        if (prompt.isEmpty()) return ToolResult("'prompt' is required and cannot be blank.", isError = true)
+        val model = args["model"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        val mode = args["mode"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        val reasoningEffort = args["reasoning_effort"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        return withBridge(binding) {
+            it.startChat(binding.projectPath, binding.conversationId, agent, prompt, model, mode, reasoningEffort)
+        }
+    }
+
+    private fun waitForChat(binding: SessionBinding, args: JsonObject): ToolResult {
+        val chatId = args["chat_id"].stringOrNull()?.trim().orEmpty()
+        if (chatId.isEmpty()) return ToolResult("'chat_id' is required.", isError = true)
+        return withBridge(binding) { it.waitForChat(binding.conversationId, chatId) }
     }
 
     private fun normalizeHtmlDocument(html: String): String {
@@ -559,8 +630,8 @@ internal class BuiltInMcpServer : Disposable {
                 }
               },
               {
-                "name": "render_html",
-                "description": "Render self-contained HTML inline in the chat. Use (1) sparingly, for compact UI elements or design comparisons when interactive HTML works better than plain text or static images, (2) when you already have an HTML file worth showing, or (3) when the user asks to render HTML. Do not use for general written communication. Pass 'html' for new snippets (saved automatically and returned as 'path' for later edits) or 'path' for an existing .html/.htm file. The canvas inherits the chat UI theme by default; set explicit background and text colors when showing a specific light or dark design.",
+                "name": "embed_html",
+                "description": "Embed self-contained HTML inline in the chat. Use (1) sparingly, for compact UI elements or design comparisons when interactive HTML works better than plain text or static images, (2) when you already have an HTML file worth showing, or (3) when the user asks to render HTML. Do not use for general written communication. Pass 'html' for new snippets (saved automatically and returned as 'path' for later edits) or 'path' for an existing .html/.htm file. The canvas inherits the chat UI theme by default; set explicit background and text colors when showing a specific light or dark design.",
                 "inputSchema": {
                   "type": "object",
                   "properties": {
@@ -568,25 +639,107 @@ internal class BuiltInMcpServer : Disposable {
                     "path": { "type": "string", "description": "Absolute or project-relative path to an existing local .html or .htm file. Mutually exclusive with 'html'." }
                   }
                 }
+              },
+              {
+                "name": "list_agents",
+                "description": "List installed AI agents in this IDE along with their cached model, mode, and reasoning_effort IDs (when available) for use with start_chat or send_to_chat.",
+                "inputSchema": { "type": "object", "properties": {} }
+              },
+              {
+                "name": "list_chats",
+                "description": "List or search other chats in the current project by title or full conversation text. Returns chat_id, title, agent, status ('idle' or 'busy'), turn count, last update time, and matching text snippets when 'query' is provided. Useful for finding past discussions or checking whether an issue was already investigated.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "query": { "type": "string", "description": "Optional search text to filter chats by title or content." },
+                    "limit": { "type": "integer", "description": "Maximum number of chats to return (default 20, max 100)." }
+                  }
+                }
+              },
+              {
+                "name": "read_chat",
+                "description": "Read turns from another chat in the current project (prompts, final responses, and concise activity summaries). Returns all turns when there are 6 or fewer; otherwise returns turn 1 plus the last 5 turns with 'omitted_turns'. Use 'from_turn' and 'to_turn' to inspect earlier turns if needed.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "chat_id": { "type": "string", "description": "Target chat ID from list_chats." },
+                    "from_turn": { "type": "integer", "description": "Optional 1-based start turn number." },
+                    "to_turn": { "type": "integer", "description": "Optional 1-based end turn number (inclusive)." }
+                  },
+                  "required": ["chat_id"]
+                }
+              },
+              {
+                "name": "send_to_chat",
+                "description": "Send a prompt to an existing idle chat in the current project and wait up to ~45s for its response. Call read_chat first if you have not already read the chat's recent turns. Only call when the user explicitly asks or agrees (you may suggest it first). Omit model, mode, and reasoning_effort unless the user specifically asks to change them; the chat's previous settings are preserved automatically. If the response returns status 'running', call wait_for_chat to continue waiting. When discussing disagreements with another agent, stop after 2-3 exchanges and summarize the differences for the user.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "chat_id": { "type": "string", "description": "Target idle chat ID from list_chats." },
+                    "prompt": { "type": "string", "description": "Prompt text to send to the target chat." },
+                    "model": { "type": "string", "description": "Optional model ID or name (only set when the user asks to change it)." },
+                    "mode": { "type": "string", "description": "Optional mode ID or name (only set when the user asks to change it)." },
+                    "reasoning_effort": { "type": "string", "description": "Optional reasoning effort ID or name (only set when the user asks to change it)." }
+                  },
+                  "required": ["chat_id", "prompt"]
+                }
+              },
+              {
+                "name": "start_chat",
+                "description": "Start a new chat with a specified installed agent (ID from list_agents) in the current project, send the initial prompt, and wait up to ~45s for its response. Only call when the user explicitly asks or agrees (you may suggest it first). Omit model, mode, and reasoning_effort unless the user specifically asks for them; user defaults are applied automatically. If the response returns status 'running', call wait_for_chat to continue waiting.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "agent": { "type": "string", "description": "Installed agent ID from list_agents." },
+                    "prompt": { "type": "string", "description": "Initial prompt text for the new chat." },
+                    "model": { "type": "string", "description": "Optional model ID or name (only set when requested by the user)." },
+                    "mode": { "type": "string", "description": "Optional mode ID or name (only set when requested by the user)." },
+                    "reasoning_effort": { "type": "string", "description": "Optional reasoning effort ID or name (only set when requested by the user)." }
+                  },
+                  "required": ["agent", "prompt"]
+                }
+              },
+              {
+                "name": "wait_for_chat",
+                "description": "Continue waiting (up to ~45s per call) for an in-progress send_to_chat or start_chat turn that returned status 'running'. Repeat until status is 'completed', 'cancelled', or 'error'.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "chat_id": { "type": "string", "description": "The chat_id returned by send_to_chat or start_chat." }
+                  },
+                  "required": ["chat_id"]
+                }
               }
             ]
             """.trimIndent()
         ).jsonArray.map { it.jsonObject }
 
+        private val BOOKMARK_TOOL_NAMES = setOf(
+            "list_bookmarks", "add_bookmark", "add_image_bookmark", "update_bookmark", "remove_bookmark"
+        )
+        private val AGENT_CHAT_TOOL_NAMES = setOf(
+            "list_agents", "list_chats", "read_chat", "send_to_chat", "start_chat", "wait_for_chat"
+        )
         private val TOOL_NAMES: Set<String> = TOOL_DEFINITIONS.mapNotNull { it["name"].stringOrNull() }.toSet()
 
         private fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
+        private fun JsonElement?.intOrNull(): Int? = (this as? JsonPrimitive)?.intOrNull
 
         private fun enabledTools(settings: GlobalSettings): List<JsonObject> {
             val disabled = settings.builtInMcp.disabledTools.toSet()
-            return TOOL_DEFINITIONS.filter { it["name"].stringOrNull() !in disabled }
+            return TOOL_DEFINITIONS.filter { tool ->
+                val name = tool["name"].stringOrNull() ?: return@filter false
+                name !in disabled && (settings.notesPanelEnabled || name !in BOOKMARK_TOOL_NAMES)
+            }
         }
 
         private fun isToolEnabled(name: String, settings: GlobalSettings): Boolean =
-            settings.builtInMcp.enabled && name !in settings.builtInMcp.disabledTools
+            settings.builtInMcp.enabled &&
+                name !in settings.builtInMcp.disabledTools &&
+                (settings.notesPanelEnabled || name !in BOOKMARK_TOOL_NAMES)
 
         fun isEnabled(settings: GlobalSettings): Boolean =
-            settings.builtInMcp.enabled && enabledTools(settings).isNotEmpty()
+            settings.builtInMcp.enabled
 
         fun getInstance(): BuiltInMcpServer =
             ApplicationManager.getApplication().getService(BuiltInMcpServer::class.java)

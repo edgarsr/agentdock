@@ -1,8 +1,23 @@
 import { createContext, useContext, useSyncExternalStore, type HTMLAttributes, type ReactNode } from 'react';
+import type { AgentOption } from '../types/chat';
 import { ACPBridge } from '../utils/bridge';
 import { browserBaseUrlFrom, chatUrl } from '../utils/chatLinks';
 
 export const BrowserBaseUrl = createContext<string | null>(null);
+
+export interface ChatUiContextValue {
+  availableAgents: AgentOption[];
+  openConversation: (conversationId: string, promptNumber?: number) => void;
+}
+
+export const ChatUiContext = createContext<ChatUiContextValue>({
+  availableAgents: [],
+  openConversation: () => {},
+});
+
+export function useChatUi() {
+  return useContext(ChatUiContext);
+}
 
 /** Resolve the project address once for all links, including long history lists. */
 export function BrowserBaseUrlProvider({ children }: { children: ReactNode }) {

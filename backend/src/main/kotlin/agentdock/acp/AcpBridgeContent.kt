@@ -40,6 +40,31 @@ internal fun AcpBridge.pushContentChunk(chatId: String, role: String, type: Stri
     dispatchContentChunkJson(json)
 }
 
+internal fun AcpBridge.emitAgentCall(
+    chatId: String,
+    targetChatId: String,
+    targetAgentId: String,
+    targetTitle: String
+) {
+    withChatDelivery(chatId) {
+        val capture = livePromptCaptures[chatId]
+        if (capture != null) {
+            synchronized(capture) { capture.hasVisibleAssistantOutput = true }
+        }
+        val sessionId = capture?.sessionId ?: service.sessionId(chatId).orEmpty()
+        val adapterName = capture?.adapterName ?: service.activeAdapterName(chatId).orEmpty()
+        val stored = buildJsonObject {
+            put("role", "assistant")
+            put("type", "agent_call")
+            put("targetChatId", targetChatId)
+            put("targetAgentId", targetAgentId)
+            put("targetTitle", targetTitle)
+        }
+        recordStoredEvent(chatId, sessionId, adapterName, stored, isReplay = false)
+        dispatchContentChunkJson(JsonObject(stored + ("chatId" to JsonPrimitive(chatId))).toString())
+    }
+}
+
 internal fun AcpBridge.emitHtmlPreview(chatId: String, path: String) {
     withChatDelivery(chatId) {
         pendingHtmlPreviews.computeIfAbsent(chatId) { mutableListOf() }.add(path)
@@ -312,9 +337,15 @@ internal fun AcpBridge.pushSessionId(chatId: String, sid: String?) {
     host.eval(jsCallback("__onSessionId", escapedChatId, escapedSessionId))
 }
 
-internal fun permissionRequestJson(request: PermissionRequest): JsonObject = buildJsonObject {
+internal fun permissionRequestJson(
+    request: PermissionRequest,
+    agentId: String? = null,
+    parentChatId: String? = null
+): JsonObject = buildJsonObject {
     put("requestId", request.requestId)
     put("chatId", request.chatId)
+    agentId?.takeIf(String::isNotBlank)?.let { put("agentId", it) }
+    parentChatId?.takeIf(String::isNotBlank)?.let { put("parentChatId", it) }
     put("title", request.title)
     put("options", buildJsonArray {
         request.options.forEach { opt ->
@@ -328,9 +359,17 @@ internal fun permissionRequestJson(request: PermissionRequest): JsonObject = bui
 }
 
 internal fun AcpBridge.pushPermissionRequest(request: PermissionRequest) {
-    val payload = permissionRequestJson(request).toString().jsStringLiteral()
+    val payload = permissionRequestJson(
+        request,
+        service.activeAdapterName(request.chatId),
+        activeDelegationsByTarget[request.chatId]?.parentChatId
+    ).toString().jsStringLiteral()
     host.eval(jsCallback("__onPermissionRequest", "JSON.parse($payload)"))
     host.eval(jsCallback("__agentDockPlaySound", "'permissionRequest'"))
+}
+
+internal fun AcpBridge.pushPermissionResolved(requestId: String) {
+    host.eval(jsCallback("__onPermissionResolved", requestId.jsStringLiteral()))
 }
 
 internal fun AcpBridge.pushElicitationRequests(chatId: String) {

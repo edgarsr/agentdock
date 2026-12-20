@@ -1,9 +1,13 @@
 package agentdock.acp
 
+import agentdock.history.HistoryBridge
+import com.agentclientprotocol.model.ContentBlock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -66,31 +70,213 @@ internal fun AcpBridge.startInitialAdapterRefresh() {
     }
 }
 
-private fun AcpBridge.completeCancelledPromptWhenAgentSettles(chatId: String, cancelledJob: Job?) {
+internal fun AcpBridge.completeCancelledPromptWhenAgentSettles(
+    chatId: String,
+    cancelledJob: Job?,
+    expectedCaptureId: String? = null
+) {
     scope.launch(Dispatchers.Default) {
         val promptSettled = cancelledJob == null ||
             withTimeoutOrNull(CANCELLED_PROMPT_RESPONSE_TIMEOUT) { cancelledJob.join() } != null
 
         if (promptSettled) {
             withChatDelivery(chatId) {
-                flushLivePromptCapture(chatId)?.let {
+                val activeJob = promptJobs[chatId]
+                if (activeJob != null && activeJob !== cancelledJob) return@withChatDelivery
+                flushLivePromptCapture(chatId, expectedCaptureId)?.let {
                     pushPromptDoneChunk(chatId, it, outcome = "cancelled")
                 }
                 pushStatus(chatId, "ready")
             }
         } else {
-            service.markChatSessionBroken(chatId)
-            promptJobs.remove(chatId, cancelledJob)
-            failLivePrompt(
-                chatId,
-                "\n\n[Warning: The cancel request was sent, but the AI agent did not finish the cancelled prompt within 10 seconds.]\n\n"
-            )
+            val stillCurrent = withChatDelivery(chatId) {
+                val activeJob = promptJobs[chatId]
+                if (activeJob != null && activeJob !== cancelledJob) return@withChatDelivery false
+                promptJobs.remove(chatId, cancelledJob)
+                failLivePrompt(
+                    chatId,
+                    "\n\n[Warning: The cancel request was sent, but the AI agent did not finish the cancelled prompt within 10 seconds.]\n\n",
+                    expectedCaptureId
+                )
+                true
+            }
+            if (stillCurrent) {
+                service.markChatSessionBroken(chatId)
+            }
         }
     }
 }
 
+internal suspend fun AcpBridge.cancelRunningPrompt(
+    chatId: String,
+    rethrowCancelError: Boolean = false
+) {
+    var cancelledJob: Job? = null
+    var expectedCaptureId: String? = null
+    var snapshotBeforeCancel: List<JsonObject> = emptyList()
+
+    // Coordinate with launchPromptExecution's transition into service.prompt(...) under the
+    // same per-chat lock so a cancel arriving right before prompt dispatch always cancels the Job.
+    withChatDelivery(chatId) {
+        cancelledJob = promptJobs[chatId]?.takeIf { it.isActive }
+        expectedCaptureId = livePromptCaptures[chatId]?.captureId
+        if (activeDelegationsByTarget.containsKey(chatId)) {
+            snapshotBeforeCancel = snapshotLivePromptEvents(chatId)
+        }
+        val job = cancelledJob
+        if (job != null && job !in promptDispatchedJobs) {
+            job.cancel(CancellationException("Cancelled by user"))
+        }
+    }
+    try {
+        withTimeout(CANCEL_REQUEST_TIMEOUT) {
+            service.cancel(chatId)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (rethrowCancelError) throw e
+    }
+    // Unblock any parent agent waiting on this delegated turn immediately once cancel is sent.
+    completeDelegationCancelled(chatId, snapshotBeforeCancel)
+    if (cancelledJob != null) {
+        withChatDelivery(chatId) {
+            val activeJob = promptJobs[chatId]
+            if ((activeJob == null || activeJob === cancelledJob) &&
+                livePromptCaptures[chatId]?.captureId == expectedCaptureId &&
+                expectedCaptureId != null
+            ) {
+                pushContentChunk(chatId, "assistant", "text", text = "\n\n[Cancelled]\n\n")
+                appendLivePromptTextEvent(chatId, "\n\n[Cancelled]\n\n", expectedCaptureId)
+            }
+        }
+        completeCancelledPromptWhenAgentSettles(chatId, cancelledJob, expectedCaptureId)
+    }
+}
+
+/**
+ * Shared prompt execution lifecycle for both user-initiated and agent-delegated turns:
+ * waits for any cancelling turn to settle, prepares the session, streams prompt events,
+ * runs the session health watcher once prompting starts, and cleans up consistently.
+ */
+internal fun AcpBridge.launchPromptExecution(
+    chatId: String,
+    blocks: List<ContentBlock>,
+    previousPromptJob: Job? = null,
+    initialCaptureId: String? = null,
+    prepareSession: suspend () -> String?,
+    onPromptDone: ((List<JsonObject>) -> Unit)? = null,
+    onPromptError: ((String) -> Unit)? = null,
+    onPromptCancelled: ((List<JsonObject>) -> Unit)? = null,
+    onFinally: () -> Unit = {}
+): Job {
+    awaitingBackgroundOutput.remove(chatId)
+    lateinit var job: Job
+    job = scope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+        var captureId = initialCaptureId
+        var watcher: Job? = null
+        try {
+            if (previousPromptJob != null) {
+                val previousPromptSettled = withTimeoutOrNull(PREVIOUS_PROMPT_SETTLE_TIMEOUT) {
+                    previousPromptJob.join()
+                    true
+                } ?: false
+                if (!previousPromptSettled) {
+                    throw IllegalStateException(
+                        "Previous prompt did not finish after cancellation. Start a new session or restart the agent."
+                    )
+                }
+            }
+            captureId = prepareSession()
+            refreshLivePromptAssistantMetadata(chatId, captureId)
+            pushAdapters(includeRuntimeChecks = false)
+            withChatDelivery(chatId) {
+                ensureActive()
+                pushStatus(chatId, "prompting")
+                promptDispatchedJobs.add(job)
+            }
+            watcher = scope.launch(Dispatchers.Default) {
+                while (job.isActive) {
+                    delay(PROMPT_HEALTH_POLL_INTERVAL)
+                    if (!job.isActive) break
+                    if (service.status(chatId) != AcpClientService.Status.Prompting) break
+                    val failure = service.promptDispatchFailure(chatId) ?: continue
+                    service.markChatSessionBroken(chatId)
+                    failLivePrompt(chatId, "[Error: $failure]", captureId)
+                    job.cancel(CancellationException(failure))
+                    break
+                }
+            }
+            service.prompt(chatId, blocks).collect { event ->
+                when (event) {
+                    AcpEvent.PromptDone -> {
+                        val eventsSnapshot = withChatDelivery(chatId) {
+                            flushPendingHtmlPreviews(chatId)
+                            if (captureId != null && livePromptCaptures[chatId]?.captureId == captureId) {
+                                service.sessionId(chatId)?.let { awaitingBackgroundOutput[chatId] = it }
+                            }
+                            val fallbackText = "[The AI agent ended the turn without providing a response.]"
+                            if (ensureLivePromptNoResponseFallback(chatId, fallbackText, captureId)) {
+                                pushContentChunk(chatId, "assistant", "text", text = fallbackText)
+                            }
+                            val snapshot = if (onPromptDone != null) snapshotLivePromptEvents(chatId) else emptyList()
+                            flushLivePromptCapture(chatId, captureId)?.let {
+                                pushPromptDoneChunk(chatId, it, outcome = "success")
+                            }
+                            pushStatus(chatId, "ready")
+                            snapshot
+                        }
+                        HistoryBridge.pushProjectHistoryList(service.project, service.project.basePath)
+                        onPromptDone?.invoke(eventsSnapshot)
+                    }
+                    is AcpEvent.Error -> {
+                        failLivePrompt(chatId, "[Error: ${event.message}]", captureId)
+                        HistoryBridge.pushProjectHistoryList(service.project, service.project.basePath)
+                        onPromptError?.invoke(event.message)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            val eventsSnapshot = if (onPromptCancelled != null) snapshotLivePromptEvents(chatId) else emptyList()
+            // The bridges are torn down with their UI (a Split Mode reconnect or project
+            // close), so this prompt never finishes: keep what was captured in history.
+            if (!scope.isActive) runCatching { flushLivePromptCapture(chatId, captureId) }
+            if (service.status(chatId) == AcpClientService.Status.Error) {
+                pushStatus(chatId, "error")
+            } else {
+                pushStatus(chatId, "ready")
+            }
+            onPromptCancelled?.invoke(eventsSnapshot)
+            throw e
+        } catch (e: Exception) {
+            if (previousPromptJob != null) {
+                service.markChatSessionBroken(chatId)
+            }
+            val errorMessage = formatAcpError(e)
+            if (captureId != null) {
+                failLivePrompt(chatId, "[Error: $errorMessage]", captureId)
+            } else {
+                pushConversationError(chatId, errorMessage)
+                pushStatus(chatId, "error")
+            }
+            HistoryBridge.pushProjectHistoryList(service.project, service.project.basePath)
+            onPromptError?.invoke(errorMessage)
+        } finally {
+            watcher?.cancel()
+        }
+    }
+    promptJobs[chatId] = job
+    job.invokeOnCompletion {
+        promptDispatchedJobs.remove(job)
+        promptJobs.remove(chatId, job)
+        onFinally()
+    }
+    job.start()
+    return job
+}
+
 /** Shows [message] in the chat and ends the live prompt with an error. */
-private fun AcpBridge.failLivePrompt(chatId: String, message: String, captureId: String? = null) = withChatDelivery(chatId) {
+internal fun AcpBridge.failLivePrompt(chatId: String, message: String, captureId: String? = null) = withChatDelivery(chatId) {
     pushContentChunk(chatId, "assistant", "text", text = message)
     appendLivePromptTextEvent(chatId, message, captureId)
     flushLivePromptCapture(chatId, captureId)?.let {
@@ -140,7 +326,6 @@ internal fun AcpBridge.installConversationQueries() {
         val chatId = parsed.chatId
         val blocks = parsed.blocks
         if (chatId != null && blocks.isNotEmpty()) {
-            awaitingBackgroundOutput.remove(chatId)
             val dispatchFailure = service.promptDispatchFailure(chatId)
             if (dispatchFailure != null) {
                 pushBridgeOperationResult(parsed.requestId, chatId, "send_prompt", ok = false, error = dispatchFailure)
@@ -152,101 +337,51 @@ internal fun AcpBridge.installConversationQueries() {
                 return@register
             }
 
-            pushBridgeOperationResult(parsed.requestId, chatId, "send_prompt", ok = true)
-            val captureId = beginLivePromptCapture(
-                chatId,
-                parsed.rawBlocks,
-                parsed.forkBase
-            )
-            val previousPromptJob = promptJobs[chatId]?.takeIf { it.isActive }
-            lateinit var job: Job
-            job = scope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
-                try {
-                    if (previousPromptJob != null) {
-                        val previousPromptSettled = withTimeoutOrNull(PREVIOUS_PROMPT_SETTLE_TIMEOUT) {
-                            previousPromptJob.join()
-                            true
-                        } ?: false
-                        if (!previousPromptSettled) {
-                            throw IllegalStateException(
-                                "Previous prompt did not finish after cancellation. Start a new session or restart the agent."
-                            )
-                        }
-                    }
-                    // Prompt dispatch is the final configuration barrier: the configuration
-                    // captured at submission must be applied before the agent receives the prompt.
-                    // Bounded like every other start, so a stuck agent fails the prompt
-                    // instead of leaving the user waiting on a prompt that never runs.
-                    val started = withTimeoutOrNull(AcpBridge.START_AGENT_TIMEOUT) {
-                        service.startAgent(
-                            chatId = chatId,
-                            adapterName = parsed.adapterId,
-                            preferredConfigValues = parsed.configValues
-                        )
-                        true
-                    }
-                    if (started == null) {
-                        throw IllegalStateException(
-                            "The agent did not become ready within ${AcpBridge.START_AGENT_TIMEOUT.inWholeSeconds}s."
-                        )
-                    }
-                    refreshLivePromptAssistantMetadata(chatId, captureId)
-                    pushAdapters(includeRuntimeChecks = false)
-                    pushStatus(chatId, "prompting")
-                    service.prompt(chatId, blocks).collect { event ->
-                        when (event) {
-                            AcpEvent.PromptDone -> withChatDelivery(chatId) {
-                                flushPendingHtmlPreviews(chatId)
-                                if (captureId != null && livePromptCaptures[chatId]?.captureId == captureId) {
-                                    service.sessionId(chatId)?.let { awaitingBackgroundOutput[chatId] = it }
-                                }
-                                val fallbackText = "[The AI agent ended the turn without providing a response.]"
-                                if (ensureLivePromptNoResponseFallback(chatId, fallbackText, captureId)) {
-                                    pushContentChunk(chatId, "assistant", "text", text = fallbackText)
-                                }
-                                flushLivePromptCapture(chatId, captureId)?.let {
-                                    pushPromptDoneChunk(chatId, it, outcome = "success")
-                                }
-                                pushStatus(chatId, "ready")
+            val rejectedAsDelegated = withChatDelivery(chatId) {
+                if (activeDelegationsByTarget.containsKey(chatId)) {
+                    true
+                } else {
+                    pushBridgeOperationResult(parsed.requestId, chatId, "send_prompt", ok = true)
+                    val captureId = beginLivePromptCapture(chatId, parsed.rawBlocks, parsed.forkBase)
+                    val previousPromptJob = promptJobs[chatId]?.takeIf { it.isActive }
+                    launchPromptExecution(
+                        chatId = chatId,
+                        blocks = blocks,
+                        previousPromptJob = previousPromptJob,
+                        initialCaptureId = captureId,
+                        prepareSession = {
+                            // Prompt dispatch is the final configuration barrier: the configuration
+                            // captured at submission must be applied before the agent receives the prompt.
+                            val started = withTimeoutOrNull(AcpBridge.START_AGENT_TIMEOUT) {
+                                service.startAgent(
+                                    chatId = chatId,
+                                    adapterName = parsed.adapterId,
+                                    preferredConfigValues = parsed.configValues
+                                )
+                                true
                             }
-                            is AcpEvent.Error -> failLivePrompt(chatId, "[Error: ${event.message}]", captureId)
+                            if (started == null) {
+                                throw IllegalStateException(
+                                    "The agent did not become ready within ${AcpBridge.START_AGENT_TIMEOUT.inWholeSeconds}s."
+                                )
+                            }
+                            captureId
+                        },
+                        onFinally = {
+                            recentDelegationsByKey.keys.removeIf { it.first == chatId }
                         }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    // The bridges are torn down with their UI (a Split Mode reconnect or project
-                    // close), so this prompt never finishes: keep what was captured in history.
-                    if (!scope.isActive) runCatching { flushLivePromptCapture(chatId, captureId) }
-                    if (service.status(chatId) == AcpClientService.Status.Error) {
-                        pushStatus(chatId, "error")
-                    } else {
-                        pushStatus(chatId, "ready")
-                    }
-                    throw e
-                } catch (e: Exception) {
-                    if (previousPromptJob != null) {
-                        service.markChatSessionBroken(chatId)
-                    }
-                    failLivePrompt(chatId, "[Error: ${formatAcpError(e)}]", captureId)
-                } finally {
-                    promptJobs.remove(chatId, job)
+                    )
+                    false
                 }
             }
-            promptJobs[chatId] = job
-            job.start()
-            val watcher = scope.launch(Dispatchers.Default) {
-                while (job.isActive) {
-                    delay(PROMPT_HEALTH_POLL_INTERVAL)
-                    if (!job.isActive) break
-                    if (service.status(chatId) != AcpClientService.Status.Prompting) break
-                    val failure = service.promptDispatchFailure(chatId) ?: continue
-                    service.markChatSessionBroken(chatId)
-                    failLivePrompt(chatId, "[Error: $failure]", captureId)
-                    job.cancel(kotlinx.coroutines.CancellationException(failure))
-                    break
-                }
-            }
-            job.invokeOnCompletion {
-                watcher.cancel()
+            if (rejectedAsDelegated) {
+                pushBridgeOperationResult(
+                    parsed.requestId,
+                    chatId,
+                    "send_prompt",
+                    ok = false,
+                    error = "This chat is currently running a delegated agent request."
+                )
             }
         } else {
             pushBridgeOperationResult(parsed.requestId, chatId, "send_prompt", ok = false, error = "Invalid prompt request.")
@@ -302,16 +437,9 @@ internal fun AcpBridge.installConversationQueries() {
 
             scope.launch(Dispatchers.Default) {
                 try {
-                    val cancelledJob = promptJobs[chatId]?.takeIf { it.isActive }
-                    withTimeout(CANCEL_REQUEST_TIMEOUT) {
-                        service.cancel(chatId)
-                    }
-                    withChatDelivery(chatId) {
-                        pushContentChunk(chatId, "assistant", "text", text = "\n\n[Cancelled]\n\n")
-                        appendLivePromptTextEvent(chatId, "\n\n[Cancelled]\n\n")
-                    }
+                    cancelDelegatedChildren(chatId)
+                    cancelRunningPrompt(chatId, rethrowCancelError = true)
                     pushBridgeOperationResult(parsed.requestId, chatId, "cancel_prompt", ok = true)
-                    completeCancelledPromptWhenAgentSettles(chatId, cancelledJob)
                 } catch (e: Exception) {
                     val message = "Cancel request failed. ${formatAcpError(e)}"
                     service.markChatSessionBroken(chatId)
@@ -365,6 +493,8 @@ internal fun AcpBridge.installConversationQueries() {
 }
 
 internal suspend fun AcpBridge.stopConversation(chatId: String, awaitPrompt: Boolean = false) {
+    cancelDelegatedChildren(chatId)
+    val snapshotEvents = snapshotLivePromptEvents(chatId)
     if (awaitPrompt) {
         historyLoadMutexes[chatId]?.mutex?.withLock { }
         val promptJob = promptJobs[chatId]
@@ -372,6 +502,8 @@ internal suspend fun AcpBridge.stopConversation(chatId: String, awaitPrompt: Boo
         withTimeout(CANCELLED_PROMPT_RESPONSE_TIMEOUT) { promptJob?.join() }
     }
     service.stopAgent(chatId)
+    completeDelegationCancelled(chatId, snapshotEvents)
+    recentDelegationsByKey.keys.removeIf { it.first == chatId || it.second == chatId }
     awaitingBackgroundOutput.remove(chatId)
     livePromptCaptures.remove(chatId)
     lateHistoryEventQueues.remove(chatId)?.close()

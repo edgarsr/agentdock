@@ -60,8 +60,8 @@ internal object BridgeScripts {
             window.__loadHistoryConversation = function(chatId, projectPath, conversationId) {
                 invoke('loadConversation', JSON.stringify({ chatId: chatId, projectPath: (projectPath || ''), conversationId: (conversationId || '') }));
             };
-            window.__attachChat = function(chatId, projectPath) {
-                invoke('attachChat', JSON.stringify({ chatId: chatId, projectPath: (projectPath || '') }));
+            window.__attachChat = function(chatId, projectPath, requestId) {
+                invoke('attachChat', JSON.stringify({ chatId: chatId, projectPath: (projectPath || ''), requestId: (requestId || null) }));
             };
             window.__downloadAgent = function(adapterId) { invoke('downloadAgent', adapterId); };
             window.__cancelAgentInstall = function(adapterId) { invoke('cancelAgentInstall', adapterId); };

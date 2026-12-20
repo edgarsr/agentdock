@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { EllipsisVertical, Pin } from 'lucide-react';
+import { CornerDownRight, EllipsisVertical, Pin } from 'lucide-react';
 import { ACPBridge } from '../../utils/bridge';
 import type { AgentOption, HistorySessionMeta, TabUiFlags } from '../../types/chat';
 import { ChatLink } from '../ChatLink';
@@ -68,6 +68,9 @@ export function HistoryListItem({
   const itemAgents = getItemAgents(item);
   const previousAgents = itemAgents.filter((agentId) => agentId !== item.adapterName);
   const mainAgent = agents.find((agent) => agent.id === item.adapterName);
+  const creatorAgent = item.createdByAgent
+    ? agents.find((agent) => agent.id === item.createdByAgent)
+    : undefined;
   const canOpenCli = !isOpen && Boolean(item.sessionId) && !!mainAgent?.cliResumeAvailable;
   const query = searchQuery.trim();
   const activate = () => onOpenSession(item);
@@ -123,6 +126,17 @@ export function HistoryListItem({
               <>
                 <span className="opacity-50">&bull;</span>
                 <HistoryNotesIndicator conversationId={conversationId} projectPath={item.projectPath} />
+              </>
+            ) : null}
+            {item.createdByAgent ? (
+              <>
+                <span className="opacity-50">&bull;</span>
+                <Tooltip variant="minimal" content={`Started by ${creatorAgent?.name || item.createdByAgent}`}>
+                  <span className="inline-flex shrink-0 items-center gap-1 opacity-80">
+                    <CornerDownRight size={11} aria-hidden="true" />
+                    {getAgentIcon(item.createdByAgent, agents, 'h-3.5 w-3.5')}
+                  </span>
+                </Tooltip>
               </>
             ) : null}
             {showGroup && item.group ? (

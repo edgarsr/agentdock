@@ -159,7 +159,7 @@ export function useFileChanges(
     });
 
     const unsubChatAttached = ACPBridge.onChatAttached((e) => {
-      if (e.detail.payload.chatId !== conversationId) return;
+      if (e.detail.payload.chatId !== conversationId || e.detail.payload.requestId) return;
       const replayEvents = buildReplayToolCallEvents(attachedConversation(e.detail.payload));
       replayToolCallEventsRef.current = replayEvents;
       setReplayToolCallEvents(replayEvents);
