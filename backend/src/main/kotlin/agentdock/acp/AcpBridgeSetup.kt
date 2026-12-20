@@ -96,6 +96,7 @@ private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate,
             }
         }
         is SessionUpdate.AgentMessageChunk -> {
+            if (!isReplay) flushPendingHtmlPreviews(chatId)
             recordContentBlock(chatId, sessionId, adapterName, "assistant", update.content, isThought = false, isReplay = isReplay)
             if (!isReplay) {
                 if (contentBlockHasVisibleOutput(update.content)) {
@@ -122,11 +123,17 @@ private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate,
             if (!isReplay) ensureChangesStateForLiveDiffs(chatId, update.content)
             val json = try { Json.encodeToJsonElement(update).jsonObject } catch (_: Exception) { JsonObject(emptyMap()) }
             handleToolCall(chatId, sessionId, adapterName, update.toolCallId.value, json, isUpdate = false, isReplay)
+            if (!isReplay && json["status"]?.jsonPrimitive?.contentOrNull == "completed") {
+                flushPendingHtmlPreviews(chatId)
+            }
         }
         is SessionUpdate.ToolCallUpdate -> {
             if (!isReplay) ensureChangesStateForLiveDiffs(chatId, update.content)
             val json = try { Json.encodeToJsonElement(update).jsonObject } catch (_: Exception) { JsonObject(emptyMap()) }
             handleToolCall(chatId, sessionId, adapterName, update.toolCallId.value, json, isUpdate = true, isReplay)
+            if (!isReplay && json["status"]?.jsonPrimitive?.contentOrNull == "completed") {
+                flushPendingHtmlPreviews(chatId)
+            }
         }
         else -> {
             val usage = extractUsageUpdate(update, meta)

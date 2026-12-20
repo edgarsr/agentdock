@@ -1,8 +1,10 @@
 package agentdock.ui
 
+import agentdock.bridge.frontend.HTML_CSP
 import agentdock.bridge.frontend.IMAGE_CSP
 import agentdock.bridge.frontend.IMMUTABLE_IMAGE_CACHE
 import agentdock.bridge.frontend.parseQueryParams
+import agentdock.bridge.frontend.readHtmlResource
 import agentdock.bridge.frontend.readImageResource
 import agentdock.rpc.ProjectFileResponse
 import com.intellij.openapi.project.Project
@@ -35,6 +37,15 @@ internal class AgentDockJcefResources(
         if (path == "/" || path.isEmpty()) {
             return JcefResourceHandler(ProjectFileResponse(htmlProvider(), "text/html; charset=utf-8"))
         }
+        if (HTML_PATH.matches(path)) {
+            val pathParam = parseQueryParams(uri.rawQuery)["path"]
+            return JcefResourceHandler(
+                scope = scope,
+                cacheControl = "no-store",
+                csp = HTML_CSP,
+                loader = { readHtmlResource(project, pathParam) },
+            )
+        }
         val (kind, target) = IMAGE_PATH.matchEntire(path)?.destructured ?: return JcefResourceHandler()
         val pathParam = if (kind == "local") parseQueryParams(uri.rawQuery)["path"] else null
         return JcefResourceHandler(
@@ -47,6 +58,7 @@ internal class AgentDockJcefResources(
 
     private companion object {
         private val IMAGE_PATH = Regex("/images/(stored|local)/(.+)")
+        private val HTML_PATH = Regex("/html/local/.+")
     }
 }
 

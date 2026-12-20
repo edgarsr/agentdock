@@ -22,6 +22,7 @@ const ASSISTANT_EVENT_TYPES = new Set([
   'steering_prompt',
   'thinking',
   'image',
+  'html',
   'audio',
   'video',
   'file',

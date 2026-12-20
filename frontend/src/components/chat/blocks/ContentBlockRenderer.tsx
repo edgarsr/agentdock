@@ -5,6 +5,7 @@ import { PlanBlockComponent } from './PlanBlock';
 import { MarkdownMessage } from '../MarkdownMessage';
 import { PromptDetails, UserPromptBubble, steeringPromptMessage } from '../UserMessage';
 import { imageDataSrc } from '../../../utils/toolCallImages';
+import { ToolOutputHtml } from './ToolOutputHtml';
 
 interface Props {
   block: RichContentBlock;
@@ -39,6 +40,8 @@ export const ContentBlockRenderer: React.FC<Props> = ({ block, onImageClick, str
       return <SubAgentBlock block={block} />;
     case 'plan':
       return <PlanBlockComponent block={block} />;
+    case 'html':
+      return <ToolOutputHtml item={block} />;
     case 'image': {
       const src = imageDataSrc(block.data, block.mimeType);
       return (

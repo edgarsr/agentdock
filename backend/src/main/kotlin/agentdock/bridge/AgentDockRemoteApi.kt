@@ -78,9 +78,20 @@ private class AgentDockRemoteApi : AgentDockRpcApi {
         ProjectFileResponse(bytes = file.readBytes(), contentType = contentType)
     }
 
+    override suspend fun readLocalHtml(projectId: ProjectId, path: String): ProjectFileResponse? = withContext(Dispatchers.IO) {
+        val project = projectId.findProjectOrNull() ?: return@withContext null
+        val resolved = LocalFilePathPolicy.resolve(project, path)
+        val file = File(resolved.canonicalPath)
+        if (!file.isFile || file.length() > MAX_LOCAL_HTML_BYTES) return@withContext null
+        val ext = file.name.substringAfterLast('.', "").lowercase()
+        if (ext != "html" && ext != "htm") return@withContext null
+        ProjectFileResponse(bytes = file.readBytes(), contentType = "text/html; charset=utf-8")
+    }
+
     private companion object {
         private const val MAX_PREVIEW_FILE_BYTES = 20L * 1024 * 1024
         private const val MAX_LOCAL_IMAGE_BYTES = 16L * 1024 * 1024
+        private const val MAX_LOCAL_HTML_BYTES = 2L * 1024 * 1024
 
         private fun previewContentType(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
             "html", "htm" -> "text/html; charset=utf-8"

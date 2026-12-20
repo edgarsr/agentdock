@@ -46,6 +46,7 @@ internal object AgentDockBridges {
         runCatching { service.initializeDownloadedAdaptersInBackground() }
 
         return Disposable {
+            AcpBridge.unregister(project, acpBridge)
             service.releaseUiCallbacks(acpBridge)
             scope.cancel()
         }

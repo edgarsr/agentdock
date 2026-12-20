@@ -196,6 +196,7 @@ internal fun AcpBridge.installConversationQueries() {
                     service.prompt(chatId, blocks).collect { event ->
                         when (event) {
                             AcpEvent.PromptDone -> withChatDelivery(chatId) {
+                                flushPendingHtmlPreviews(chatId)
                                 if (captureId != null && livePromptCaptures[chatId]?.captureId == captureId) {
                                     service.sessionId(chatId)?.let { awaitingBackgroundOutput[chatId] = it }
                                 }

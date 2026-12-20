@@ -3,6 +3,7 @@ package agentdock.acp
 import agentdock.bridge.BridgeHost
 import agentdock.utils.jsCallback
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.project.Project
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,6 +12,8 @@ import kotlinx.coroutines.sync.Mutex
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
+
+internal data class PendingHtmlPreview(val path: String, val title: String?)
 
 internal class HistoryLoadMutexEntry {
     val mutex = Mutex()
@@ -71,6 +74,7 @@ class AcpBridge(
     // Tool calls whose output is never truncated; updates often omit the kind that identifies them.
     internal val fullOutputToolCallKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
     internal val emittedTodoPlanKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    internal val pendingHtmlPreviews = ConcurrentHashMap<String, MutableList<PendingHtmlPreview>>()
 
     internal val cli = AcpBridgeCli(service.project, host::openTerminal)
 
@@ -78,9 +82,20 @@ class AcpBridge(
         // The service owns the 300s adapter-initialization budget. Leave time
         // for session creation and preference application after it completes.
         val START_AGENT_TIMEOUT = 360.seconds
+        private val activeByProject = ConcurrentHashMap<Project, AcpBridge>()
+
+        internal fun unregister(project: Project, bridge: AcpBridge) {
+            activeByProject.remove(project, bridge)
+        }
+
+        internal fun emitHtmlPreview(project: Project, chatId: String, path: String, title: String?) {
+            if (project.isDisposed) return
+            activeByProject[project]?.emitHtmlPreview(chatId, path, title)
+        }
     }
 
     fun install() {
+        activeByProject[service.project] = this
         installServiceCallbacks()
         installAdapterQueries()
         installConversationQueries()

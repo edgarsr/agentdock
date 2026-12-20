@@ -1,5 +1,6 @@
 package agentdock.mcp
 
+import agentdock.acp.AcpBridge
 import agentdock.acp.AcpNodeRuntimeResolver
 import agentdock.history.HistoryBridge
 import agentdock.history.HistoryImageStore
@@ -196,6 +197,15 @@ internal class BookmarksMcpServer : Disposable {
 
     private fun buildInitializeResult(params: JsonObject?): JsonObject {
         val requestedVersion = params?.get("protocolVersion").stringOrNull()?.takeIf(String::isNotBlank)
+        val enabled = enabledTools(GlobalSettingsStore.load()).mapNotNull { it["name"].stringOrNull() }.toSet()
+        val instructions = buildList {
+            if (enabled.any { it != "render_html" }) {
+                add("Manages bookmarks in the active chat. Read bookmarks when the user references them; only add, update, or remove bookmarks when the user asks.")
+            }
+            if ("render_html" in enabled) {
+                add("Can render self-contained local HTML files inline in the chat via render_html.")
+            }
+        }.joinToString(" ")
         return buildJsonObject {
             put("protocolVersion", requestedVersion ?: McpProtocol.VERSION)
             putJsonObject("capabilities") {
@@ -205,10 +215,7 @@ internal class BookmarksMcpServer : Disposable {
                 put("name", SERVER_NAME)
                 put("version", "1.0.0")
             }
-            put(
-                "instructions",
-                "Manages bookmarks in the active chat. Read bookmarks when the user references them; only add, update, or remove bookmarks when the user asks."
-            )
+            if (instructions.isNotEmpty()) put("instructions", instructions)
         }
     }
 
@@ -223,6 +230,7 @@ internal class BookmarksMcpServer : Disposable {
             name == "add_image_bookmark" -> addImageBookmark(binding, args)
             name == "update_bookmark" -> updateBookmark(binding, args)
             name == "remove_bookmark" -> removeBookmark(binding, args)
+            name == "render_html" -> renderHtml(binding, args)
             else -> ToolResult("Unknown tool: $name", isError = true)
         }
         return buildJsonObject {
@@ -293,6 +301,30 @@ internal class BookmarksMcpServer : Disposable {
             val created = buildBookmarkJson(UUID.randomUUID().toString(), "image", title, ref, null)
             (existing + created) to ToolResult(formatBookmarkForAgent(created).toString())
         }
+    }
+
+    private fun renderHtml(binding: SessionBinding, args: JsonObject): ToolResult {
+        val rawPath = args["path"].stringOrNull()?.trim().orEmpty()
+        if (rawPath.isEmpty()) return ToolResult("'path' is required and cannot be blank.", isError = true)
+        val title = args["title"].stringOrNull()?.trim().orEmpty()
+
+        val requested = File(rawPath)
+        val file = if (requested.isAbsolute) requested else File(binding.projectPath, rawPath)
+        if (!file.isFile) return ToolResult("HTML file not found: $rawPath", isError = true)
+        val ext = file.name.substringAfterLast('.', "").lowercase()
+        if (ext != "html" && ext != "htm") return ToolResult("Only .html and .htm files can be rendered.", isError = true)
+        val size = file.length()
+        if (size <= 0L) return ToolResult("HTML file is empty.", isError = true)
+        if (size > MAX_HTML_BYTES) return ToolResult("HTML file exceeds 2 MB limit.", isError = true)
+
+        val canonicalPath = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        AcpBridge.emitHtmlPreview(binding.project, binding.conversationId, canonicalPath, title.ifEmpty { null })
+        val payload = buildJsonObject {
+            put("rendered", true)
+            put("path", canonicalPath)
+            if (title.isNotEmpty()) put("title", title)
+        }
+        return ToolResult(payload.toString())
     }
 
     private fun updateBookmark(binding: SessionBinding, args: JsonObject): ToolResult {
@@ -418,6 +450,7 @@ internal class BookmarksMcpServer : Disposable {
         private const val MCP_PATH = "/mcp"
         private const val MAX_BODY_BYTES = 256 * 1024
         private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
+        private const val MAX_HTML_BYTES = 2 * 1024 * 1024
         private val WEB_URL_REGEX = Regex("^https?://", RegexOption.IGNORE_CASE)
         private val PROMPT_TARGET_REGEX = Regex("^#[1-9]\\d*$")
         private val CHAT_TARGET_REGEX = Regex("^chat:[^#\\s]+(?:#[1-9]\\d*)?$", RegexOption.IGNORE_CASE)
@@ -494,6 +527,18 @@ internal class BookmarksMcpServer : Disposable {
                     "id": { "type": "string", "description": "Bookmark id to remove." }
                   },
                   "required": ["id"]
+                }
+              },
+              {
+                "name": "render_html",
+                "description": "Render a self-contained local HTML file inline in the chat inside a sandboxed iframe. Optional tool: use (1) sparingly, for compact UI elements or design comparisons when interactive HTML works better than plain text or static images (keep throwaway files out of the git working tree), (2) when you already have an HTML file worth showing, or (3) when the user asks to render HTML. Do not use for general written communication. Keep the file on disk after calling this tool; the UI reads it on demand. The canvas inherits the chat UI theme by default; set explicit background and text colors when showing a specific light or dark design.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "path": { "type": "string", "description": "Absolute or project-relative path to a local .html or .htm file." },
+                    "title": { "type": "string", "description": "Optional short label shown above the preview." }
+                  },
+                  "required": ["path"]
                 }
               }
             ]

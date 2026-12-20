@@ -40,6 +40,41 @@ internal fun AcpBridge.pushContentChunk(chatId: String, role: String, type: Stri
     dispatchContentChunkJson(json)
 }
 
+internal fun AcpBridge.emitHtmlPreview(chatId: String, path: String, title: String?) {
+    val cleanTitle = title?.trim()?.takeIf(String::isNotEmpty)
+    withChatDelivery(chatId) {
+        pendingHtmlPreviews.computeIfAbsent(chatId) { mutableListOf() }.add(PendingHtmlPreview(path, cleanTitle))
+        if (livePromptCaptures[chatId] == null) flushPendingHtmlPreviews(chatId)
+    }
+}
+
+internal fun AcpBridge.flushPendingHtmlPreviews(chatId: String) {
+    val queued = pendingHtmlPreviews.remove(chatId)?.takeIf { it.isNotEmpty() } ?: return
+    val capture = livePromptCaptures[chatId]
+    if (capture != null) {
+        synchronized(capture) { capture.hasVisibleAssistantOutput = true }
+    }
+    val sessionId = capture?.sessionId ?: service.sessionId(chatId).orEmpty()
+    val adapterName = capture?.adapterName ?: service.activeAdapterName(chatId).orEmpty()
+    for (item in queued) {
+        val stored = buildJsonObject {
+            put("role", "assistant")
+            put("type", "html")
+            put("path", item.path)
+            if (item.title != null) put("text", item.title)
+        }
+        recordStoredEvent(chatId, sessionId, adapterName, stored, isReplay = false)
+        val chunk = buildJsonObject {
+            put("chatId", chatId)
+            put("role", "assistant")
+            put("type", "html")
+            put("path", item.path)
+            if (item.title != null) put("text", item.title)
+        }.toString()
+        dispatchContentChunkJson(chunk)
+    }
+}
+
 internal fun AcpBridge.pushConversationReplayLoaded(chatId: String, data: ConversationReplayData) {
     val payload = buildJsonObject {
         put("chatId", chatId)

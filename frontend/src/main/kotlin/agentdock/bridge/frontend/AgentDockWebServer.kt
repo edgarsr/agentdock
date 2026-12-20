@@ -153,8 +153,9 @@ internal class AgentDockWebServer : Disposable {
         val path = exchange.requestURI.path
         val fileMatch = FILE_PATH.matchEntire(path)
         val imageMatch = if (fileMatch == null) IMAGE_PATH.matchEntire(path) else null
-        val chatMatch = if (fileMatch == null && imageMatch == null) CHAT_PATH.matchEntire(path) else null
-        val match = if (fileMatch == null && imageMatch == null && chatMatch == null) PAGE_PATH.matchEntire(path) else null
+        val htmlMatch = if (fileMatch == null && imageMatch == null) HTML_PATH.matchEntire(path) else null
+        val chatMatch = if (fileMatch == null && imageMatch == null && htmlMatch == null) CHAT_PATH.matchEntire(path) else null
+        val match = if (fileMatch == null && imageMatch == null && htmlMatch == null && chatMatch == null) PAGE_PATH.matchEntire(path) else null
         // Previewed project files run on 127.0.0.1 so their scripts have a different origin from Agent Dock on localhost.
         val host = exchange.requestHeaders.getFirst("Host")?.substringBefore(':')?.lowercase()
         if ((fileMatch != null) != (host == FILE_HOST)) return respond(exchange, 403)
@@ -202,6 +203,16 @@ internal class AgentDockWebServer : Disposable {
             exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
             if (kind == "stored") exchange.responseHeaders.set("Cache-Control", IMMUTABLE_IMAGE_CACHE)
             return respondBytes(exchange, 200, image.bytes, image.contentType)
+        }
+        if (htmlMatch != null) {
+            val (name) = htmlMatch.destructured
+            val project = findProject(name) ?: return respond(exchange, 404)
+            val html = runCatching {
+                runBlocking(Dispatchers.IO) { readHtmlResource(project, query["path"]) }
+            }.getOrElse { return respond(exchange, 502) } ?: return respond(exchange, 404)
+            exchange.responseHeaders.set("Content-Security-Policy", HTML_CSP)
+            exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
+            return respondBytes(exchange, 200, html.bytes, html.contentType)
         }
         val (name, action) = chatMatch?.let { it.groupValues[1] to "" }
             ?: match?.let { it.groupValues[1] to it.groupValues[2] }
@@ -344,6 +355,7 @@ internal class AgentDockWebServer : Disposable {
         private const val FILE_HOST = "127.0.0.1"
         private val FILE_PATH = Regex("/([^/]+)/file/(.+)")
         private val IMAGE_PATH = Regex("/([^/]+)/images/(stored|local)/(.+)")
+        private val HTML_PATH = Regex("/([^/]+)/html/local/(.+)")
         private val CHAT_PATH = Regex("/([^/]+)/chat/([^/]+)/?")
         private val PAGE_PATH = Regex("/(.+)/(\\w*)")
 
@@ -352,6 +364,7 @@ internal class AgentDockWebServer : Disposable {
 }
 
 internal const val IMAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+internal const val HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; sandbox allow-scripts allow-forms"
 internal const val IMMUTABLE_IMAGE_CACHE = "private, max-age=31536000, immutable"
 
 internal fun parseQueryParams(rawQuery: String?): Map<String, String> =
@@ -371,4 +384,11 @@ internal suspend fun readImageResource(
         AgentDockRpcApi.getInstance().readLocalImage(project.projectId(), it)
     }
     else -> null
+}
+
+internal suspend fun readHtmlResource(
+    project: Project,
+    pathParam: String?,
+): agentdock.rpc.ProjectFileResponse? = pathParam?.takeIf { it.isNotBlank() }?.let {
+    AgentDockRpcApi.getInstance().readLocalHtml(project.projectId(), it)
 }
