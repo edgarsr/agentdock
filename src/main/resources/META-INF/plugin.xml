@@ -38,7 +38,9 @@
             <li>Find, reopen, rename, group, and archive saved chats, or delete them individually or in bulk.</li>
             <li>Switch agents within a chat while preserving context.</li>
             <li>Fork chats from any point.</li>
-            <li>Add notes and bookmarks to chats, which agents can also manage via MCP.</li>
+            <li>Add notes and bookmarks to chats, which agents can also manage via built-in MCP.</li>
+            <li>Let agents communicate with each other and search chat history through the built-in MCP server.</li>
+            <li>View HTML content embedded by agents directly in chat replies.</li>
             <li>Configure MCP servers for additional tools and resources.</li>
             <li>Save and insert reusable prompts.</li>
             <li>Queue prompts while an agent is working and schedule them to be sent at a chosen time.</li>
@@ -56,15 +58,8 @@
 
     <change-notes><![CDATA[
         <ul>
-            <li>Added steering of a running prompt for agents that support it.</li>
-            <li>Added chat bookmarks.</li>
-            <li>Added a built-in MCP server for managing chat bookmarks.</li>
-            <li>Added chat notes.</li>
-            <li>Added chat activity statistics with improved navigation through chat history.</li>
-            <li>Added navigation between images in a chat.</li>
-            <li>Improved Google Antigravity quota usage display.</li>
-            <li>Reworked chat image loading in the IDE and browser access.</li>
-            <li>Fixed probe sessions failing when using Docker.</li>
+            <li>Added a built-in MCP server that lets agents communicate with each other, search and read chats, manage chat bookmarks, and embed HTML content in chat replies.</li>
+            <li>Restructured and optimized how chat history files are stored.</li>
             <li>UI refinements and minor bug fixes.</li>
         </ul>
     ]]></change-notes>
