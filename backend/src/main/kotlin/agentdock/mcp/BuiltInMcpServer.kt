@@ -381,7 +381,8 @@ internal class BuiltInMcpServer : Disposable {
         if (chatId.isEmpty()) return ToolResult("'chat_id' is required.", isError = true)
         val fromTurn = args["from_turn"].intOrNull()
         val toTurn = args["to_turn"].intOrNull()
-        return withBridge(binding) { it.readChat(binding.projectPath, chatId, fromTurn, toTurn) }
+        val lastTurns = args["last_turns"].intOrNull()
+        return withBridge(binding) { it.readChat(binding.projectPath, chatId, fromTurn, toTurn, lastTurns) }
     }
 
     private fun sendToChat(binding: SessionBinding, args: JsonObject): ToolResult {
@@ -658,13 +659,14 @@ internal class BuiltInMcpServer : Disposable {
               },
               {
                 "name": "read_chat",
-                "description": "Read turns from another chat in the current project (prompts, final responses, and concise activity summaries). Returns all turns when there are 6 or fewer; otherwise returns turn 1 plus the last 5 turns with 'omitted_turns'. Use 'from_turn' and 'to_turn' to inspect earlier turns if needed.",
+                "description": "Read turns from another chat in the current project (prompts, final responses, and concise activity summaries). Use 'last_turns' to read only the latest N turns (e.g. last_turns=1 for just the latest turn), or 'from_turn'/'to_turn' for a specific 1-based range. Without parameters, returns all turns when there are 6 or fewer; otherwise returns turn 1 plus the last 5 turns with 'omitted_turns'.",
                 "inputSchema": {
                   "type": "object",
                   "properties": {
                     "chat_id": { "type": "string", "description": "Target chat ID from list_chats." },
-                    "from_turn": { "type": "integer", "description": "Optional 1-based start turn number." },
-                    "to_turn": { "type": "integer", "description": "Optional 1-based end turn number (inclusive)." }
+                    "last_turns": { "type": "integer", "description": "Optional number of most recent turns to read (>= 1; e.g. 1 for only the latest turn). Cannot be combined with 'from_turn' or 'to_turn'." },
+                    "from_turn": { "type": "integer", "description": "Optional 1-based start turn number (>= 1). Cannot be combined with 'last_turns'." },
+                    "to_turn": { "type": "integer", "description": "Optional 1-based inclusive end turn number (>= 1). Cannot be combined with 'last_turns'." }
                   },
                   "required": ["chat_id"]
                 }

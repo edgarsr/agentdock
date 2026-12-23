@@ -176,8 +176,25 @@ internal fun AcpBridge.readChat(
     projectPath: String,
     targetChatId: String,
     fromTurn: Int?,
-    toTurn: Int?
+    toTurn: Int?,
+    lastTurns: Int? = null
 ): McpAgentChatOutcome {
+    if (lastTurns != null && (fromTurn != null || toTurn != null)) {
+        return McpAgentChatOutcome("Use either 'last_turns' or 'from_turn'/'to_turn', not both.", isError = true)
+    }
+    if (lastTurns != null && lastTurns < 1) {
+        return McpAgentChatOutcome("'last_turns' must be >= 1.", isError = true)
+    }
+    if (fromTurn != null && fromTurn < 1) {
+        return McpAgentChatOutcome("'from_turn' must be >= 1.", isError = true)
+    }
+    if (toTurn != null && toTurn < 1) {
+        return McpAgentChatOutcome("'to_turn' must be >= 1.", isError = true)
+    }
+    if (fromTurn != null && toTurn != null && fromTurn > toTurn) {
+        return McpAgentChatOutcome("'from_turn' ($fromTurn) cannot be greater than 'to_turn' ($toTurn).", isError = true)
+    }
+
     val historyItem = HistorySyncService.getHistoryList(projectPath)
         .firstOrNull { it.conversationId == targetChatId }
     var replay = AgentDockHistoryService.loadConversationReplay(projectPath, targetChatId)
@@ -229,9 +246,16 @@ internal fun AcpBridge.readChat(
     if (totalTurns == 0) {
         selectedIndices = emptyList()
         omittedRange = null
+    } else if (lastTurns != null) {
+        val start = (totalTurns - lastTurns + 1).coerceAtLeast(1)
+        selectedIndices = (start..totalTurns).toList()
+        omittedRange = null
     } else if (fromTurn != null || toTurn != null) {
-        val start = (fromTurn ?: 1).coerceIn(1, totalTurns)
-        val end = (toTurn ?: totalTurns).coerceIn(start, totalTurns)
+        val start = fromTurn ?: 1
+        if (start > totalTurns) {
+            return McpAgentChatOutcome("'from_turn' ($start) exceeds total turns ($totalTurns).", isError = true)
+        }
+        val end = (toTurn ?: totalTurns).coerceAtMost(totalTurns)
         selectedIndices = (start..end).toList()
         omittedRange = null
     } else if (totalTurns <= 1 + DEFAULT_READ_RECENT_TURNS) {
