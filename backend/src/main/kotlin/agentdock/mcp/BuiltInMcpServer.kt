@@ -217,7 +217,7 @@ internal class BuiltInMcpServer : Disposable {
                 add("Can embed self-contained HTML inline in the chat via embed_html.")
             }
             if (enabled.any { it in AGENT_CHAT_TOOL_NAMES }) {
-                add("Can inspect or communicate with other chats and agents in this project. You may suggest consulting another agent or chat to the user, but only call send_to_chat or start_chat when the user explicitly asks or agrees.")
+                add("Can inspect or communicate with other chats and agents in this project. When the user asks to consult or message another agent or chat, prefer these tools over built-in subagents. You may suggest consulting another agent or chat, but only call send_to_chat or start_chat when the user explicitly asks or agrees.")
             }
         }.joinToString(" ")
         return buildJsonObject {
@@ -400,6 +400,7 @@ internal class BuiltInMcpServer : Disposable {
 
     private fun startChat(binding: SessionBinding, args: JsonObject): ToolResult {
         val agent = args["agent"].stringOrNull()?.trim().orEmpty()
+        val title = args["title"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
         val prompt = args["prompt"].stringOrNull()?.trim().orEmpty()
         if (agent.isEmpty()) return ToolResult("'agent' is required.", isError = true)
         if (prompt.isEmpty()) return ToolResult("'prompt' is required and cannot be blank.", isError = true)
@@ -407,7 +408,7 @@ internal class BuiltInMcpServer : Disposable {
         val mode = args["mode"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
         val reasoningEffort = args["reasoning_effort"].stringOrNull()?.trim()?.takeIf(String::isNotEmpty)
         return withBridge(binding) {
-            it.startChat(binding.projectPath, binding.conversationId, agent, prompt, model, mode, reasoningEffort)
+            it.startChat(binding.projectPath, binding.conversationId, agent, title, prompt, model, mode, reasoningEffort)
         }
     }
 
@@ -693,12 +694,13 @@ internal class BuiltInMcpServer : Disposable {
                   "type": "object",
                   "properties": {
                     "agent": { "type": "string", "description": "Installed agent ID from list_agents." },
+                    "title": { "type": "string", "description": "Short descriptive title for the new chat." },
                     "prompt": { "type": "string", "description": "Initial prompt text for the new chat." },
                     "model": { "type": "string", "description": "Optional model ID or name (only set when requested by the user)." },
                     "mode": { "type": "string", "description": "Optional mode ID or name (only set when requested by the user)." },
                     "reasoning_effort": { "type": "string", "description": "Optional reasoning effort ID or name (only set when requested by the user)." }
                   },
-                  "required": ["agent", "prompt"]
+                  "required": ["agent", "title", "prompt"]
                 }
               },
               {

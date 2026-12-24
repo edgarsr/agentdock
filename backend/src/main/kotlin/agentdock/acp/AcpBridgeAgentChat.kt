@@ -30,6 +30,8 @@ private const val DEFAULT_LIST_CHATS_LIMIT = 20
 private const val MAX_LIST_CHATS_LIMIT = 100
 private const val DEFAULT_READ_RECENT_TURNS = 5
 private const val MAX_SUMMARY_FILE_PATHS = 8
+private const val AGENT_SENDER_NOTE =
+    "\n\n<agent-dock-note>The message above is from another AI agent. Both that agent and the user will see your response.</agent-dock-note>"
 private val EDIT_TOOL_KINDS = setOf("edit", "delete", "move")
 private val agentChatSeq = AtomicLong(0)
 
@@ -368,6 +370,7 @@ internal fun AcpBridge.startChat(
     projectPath: String,
     callerChatId: String,
     agentId: String,
+    title: String?,
     prompt: String,
     model: String?,
     mode: String?,
@@ -389,7 +392,8 @@ internal fun AcpBridge.startChat(
     validateConfigOverrides(adapterInfo.id, null, configOverrides)?.let { return it }
 
     val targetChatId = "${System.currentTimeMillis()}-${agentChatSeq.incrementAndGet()}"
-    val targetTitle = titleFromPrompt(prompt)
+    val targetTitle = title?.replace(Regex("\\s+"), " ")?.trim()?.takeIf(String::isNotEmpty)
+        ?: titleFromPrompt(prompt)
 
     return launchAndWaitDelegatedTurn(
         projectPath = projectPath,
@@ -444,14 +448,6 @@ private fun AcpBridge.launchAndWaitDelegatedTurn(
     isNewChat: Boolean
 ): McpAgentChatOutcome {
     val callerAdapterId = service.activeAdapterName(callerChatId).orEmpty()
-    val callerAgentName = AcpAdapterConfig.getAllAdapters()[callerAdapterId]?.name
-        ?.takeIf(String::isNotBlank)
-        ?: callerAdapterId.takeIf(String::isNotBlank)
-    val senderTag = if (callerAgentName != null) {
-        "\n\n<sender>AI agent: $callerAgentName</sender>"
-    } else {
-        "\n\n<sender>AI agent</sender>"
-    }
     val startedAt = System.currentTimeMillis()
     val delegation = DelegatedTurn(
         parentChatId = callerChatId,
@@ -470,7 +466,7 @@ private fun AcpBridge.launchAndWaitDelegatedTurn(
             recentDelegationsByKey[callerChatId to targetChatId] = delegation
             launchPromptExecution(
                 chatId = targetChatId,
-                blocks = listOf(ContentBlock.Text(prompt), ContentBlock.Text(senderTag)),
+                blocks = listOf(ContentBlock.Text(prompt), ContentBlock.Text(AGENT_SENDER_NOTE)),
                 prepareSession = {
                     prepareDelegatedSession(
                         projectPath = projectPath,
@@ -648,6 +644,13 @@ private suspend fun AcpBridge.prepareDelegatedSession(
             createdByAgent = callerAdapterId.takeIf(String::isNotBlank)
         )
         HistoryBridge.pushProjectHistoryList(service.project, projectPath)
+    } else if (!isNewChat) {
+        val linked = runCatching {
+            AgentDockHistoryService.linkConnectedConversations(projectPath, callerChatId, targetChatId)
+        }.getOrDefault(false)
+        if (linked) {
+            HistoryBridge.pushProjectHistoryList(service.project, projectPath)
+        }
     }
 
     val rawBlocks = listOf(buildJsonObject {

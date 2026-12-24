@@ -11,7 +11,7 @@ import { TabTitleInput } from './components/tabbar/TabTitleInput';
 import { useHistoryGroupNav } from './components/history/useHistoryGroupNav';
 import ConfirmationModal from './components/ConfirmationModal';
 import { DetailsSidebarContext } from './components/chat/SessionDetails';
-import { ChatUiContext } from './components/ChatLink';
+import { ChatUiContext, ConversationTitlesContext } from './components/ChatLink';
 import { StartupPlaceholder } from './components/StartupPlaceholder';
 import { useAppController } from './hooks/app/useAppController';
 import { useAppLayout } from './hooks/app/useAppLayout';
@@ -273,16 +273,21 @@ function App() {
     }
   };
 
-  const detailsSidebarContext = useMemo(() => {
-    const conversationTitles = new Map<string, string>();
-    historyList.forEach((item) => conversationTitles.set(item.conversationId, item.title));
-    chats.forEach((chat) => conversationTitles.set(conversationKeyOf(chat), chat.title));
-    return {
-      element: detailsElement,
-      onOpenConversation: openConversation,
-      conversationTitles,
-    };
-  }, [detailsElement, chats, historyList, openConversation]);
+  const conversationTitles = useMemo(() => {
+    const map = new Map<string, string>();
+    historyList.forEach((item) => map.set(item.conversationId, item.title));
+    chats.forEach((chat) => map.set(conversationKeyOf(chat), chat.title));
+    return map;
+  }, [chats, historyList]);
+
+  const detailsSidebarContext = useMemo(() => ({
+    element: detailsElement,
+    onOpenConversation: openConversation,
+    historyList,
+    chats,
+    tabUi,
+    onRenameTab: handleRenameTab,
+  }), [detailsElement, openConversation, historyList, chats, tabUi, handleRenameTab]);
 
   const chatUiContext = useMemo(
     () => ({ availableAgents, openConversation }),
@@ -293,6 +298,7 @@ function App() {
 
   return (
     <ChatUiContext.Provider value={chatUiContext}>
+    <ConversationTitlesContext.Provider value={conversationTitles}>
     <div
       className={`relative h-full min-w-[320px] bg-background text-foreground overflow-hidden flex ${sidebarEnabled ? 'flex-row' : 'flex-col'} ${!sidebarEnabled || isWide ? '[--content-top-inset:1rem]' : ''} ${userMessageDetailsHoverOnly ? '[--user-message-details-opacity:0]' : ''}`}
     >
@@ -501,6 +507,7 @@ function App() {
         onCancel={handleCancelAgentSwitch}
       />
     </div>
+    </ConversationTitlesContext.Provider>
     </ChatUiContext.Provider>
   );
 }

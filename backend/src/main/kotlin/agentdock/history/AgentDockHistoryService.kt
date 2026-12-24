@@ -60,6 +60,12 @@ object AgentDockHistoryService {
         )
     }
 
+    fun linkConnectedConversations(
+        projectPath: String?,
+        firstChatId: String,
+        secondChatId: String
+    ): Boolean = HistoryConversationIndexService.linkConnectedConversations(projectPath, firstChatId, secondChatId)
+
     fun loadConversationReplay(projectPath: String?, conversationId: String?): ConversationReplayData? {
         synchronized(HistoryConversationIndexService) {
             val cleanProjectPath = canonicalHistoryProjectPath(projectPath)

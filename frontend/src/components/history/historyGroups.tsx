@@ -18,13 +18,14 @@ export function historyGroups(historyList: HistorySessionMeta[]): string[] {
 export const existingGroup = (groups: string[], group: string | null) =>
   groups.length > 0 && (group === '' || groups.includes(group ?? '')) ? group : null;
 
-/** Shared by history and open chats. */
-export function ConversationMenuItems({ close, conversationId, item, groups, canOpenCli, onRename, onExport, exportDisabled, onDelete }: {
+/** Shared by history, open chats and connected chats. */
+export function ConversationMenuItems({ close, conversationId, item, groups, canOpenCli, allowUnpin = false, onRename, onExport, exportDisabled, onDelete }: {
   close: () => void;
   conversationId: string;
   item?: HistorySessionMeta;
   groups: string[];
   canOpenCli: boolean;
+  allowUnpin?: boolean;
   onRename: () => void;
   onExport?: () => void;
   exportDisabled?: boolean;
@@ -50,11 +51,11 @@ export function ConversationMenuItems({ close, conversationId, item, groups, can
   const { projectPath } = item;
   return popupMenuActions([
     rename,
-    ...(item.pinned ? [] : [{
-      label: 'Pin',
-      icon: <PinIcon pinned={false} />,
-      onClick: () => ACPBridge.updateHistoryConversations(projectPath, [conversationId], { pinned: true }),
-    }]),
+    ...(!item.pinned || allowUnpin ? [{
+      label: item.pinned ? 'Unpin' : 'Pin',
+      icon: <PinIcon pinned={Boolean(item.pinned)} />,
+      onClick: () => ACPBridge.updateHistoryConversations(projectPath, [conversationId], { pinned: !item.pinned }),
+    }] : []),
     () => (
       <PopupSubmenu key="move-to-group" label="Move to group" icon={<FolderInput size={12} aria-hidden="true" />} compact>
         <GroupOptions items={[item]} groups={groups} onMove={close} />

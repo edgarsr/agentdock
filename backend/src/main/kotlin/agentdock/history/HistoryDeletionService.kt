@@ -30,6 +30,7 @@ internal object HistoryDeletionService {
 
         synchronized(HistoryConversationIndexService) {
             val kept = mutableListOf<HistoryConversationIndexEntry>()
+            val removedIds = hashSetOf<String>()
             HistoryStorage.readProjectIndex(indexFile).forEach { conversation ->
                 if (conversation.id !in targetIds) {
                     kept.add(conversation)
@@ -49,12 +50,15 @@ internal object HistoryDeletionService {
                         )
                     )
                 } else {
+                    removedIds.add(conversation.id)
                     deleteConversationTranscript(cleanProjectPath, conversation)
                     deleteHistoryDirectoryIfExists(HistoryStorage.chatDir(cleanProjectPath, conversation.id))
                 }
             }
 
-            HistoryStorage.writeProjectIndex(indexFile, kept)
+            val cleaned = if (removedIds.isEmpty()) kept
+            else kept.map { it.copy(connectedChatIds = it.connectedChatIds - removedIds) }
+            HistoryStorage.writeProjectIndex(indexFile, cleaned)
         }
         return DeleteConversationsResult(
             success = failures.isEmpty(),

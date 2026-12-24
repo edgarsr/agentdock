@@ -15,7 +15,7 @@ import { AgentCallBlock as AgentCallBlockData, Message } from '../../../types/ch
 import { ACPBridge } from '../../../utils/bridge';
 import { buildLivePromptMessages, buildReplayMessages } from '../../../utils/replay';
 import { useBufferedMessageChunks } from '../../../hooks/chatSession/useBufferedMessageChunks';
-import { useChatUi } from '../../ChatLink';
+import { ChatLink, ConversationTitlesContext, useChatUi } from '../../ChatLink';
 import { getAgentIcon } from '../../tabbar/TabIcons';
 import { Tooltip } from '../shared/Tooltip';
 import { Button } from '../../ui/Button';
@@ -77,6 +77,7 @@ export const AgentCallBlock: React.FC<Props> = ({
   AssistantMessageComponent,
 }) => {
   const { availableAgents, openConversation } = useChatUi();
+  const conversationTitles = useContext(ConversationTitlesContext);
   const ancestors = useContext(AgentCallAncestorContext);
   const isRecursive = ancestors.has(block.targetChatId);
 
@@ -308,15 +309,20 @@ export const AgentCallBlock: React.FC<Props> = ({
   }, []);
 
   const agent = availableAgents.find((a) => a.id === block.targetAgentId);
-  const title = block.targetTitle || agent?.name || block.targetAgentId || 'Agent';
+  const title =
+    conversationTitles.get(block.targetChatId)?.trim() ||
+    block.targetTitle ||
+    agent?.name ||
+    block.targetAgentId ||
+    'Agent';
 
   const isRunning = targetStatus === 'running';
   const safeImageClick = onImageClick ?? (() => {});
 
   const headerActions = !deleted ? (
     <Tooltip variant="minimal" content="Open chat">
-      <button
-        type="button"
+      <ChatLink
+        conversationId={block.targetChatId}
         aria-label="Open chat"
         onClick={(e) => {
           e.stopPropagation();
@@ -325,7 +331,7 @@ export const AgentCallBlock: React.FC<Props> = ({
         className={`flex items-center justify-center w-6 h-6 -mt-px rounded-[4px] text-editor-fg opacity-60 hover:opacity-100 hover:bg-background ${chatInsetFocusClassName}`}
       >
         <ExternalLink size={13} />
-      </button>
+      </ChatLink>
     </Tooltip>
   ) : null;
 

@@ -67,6 +67,35 @@ export function ChatStatusIndicator({ flags, exporting = false, tooltipPlacement
   return null;
 }
 
+export interface PendingDeleteChat {
+  conversationId: string;
+  projectPath: string;
+  open: boolean;
+}
+
+export function DeleteChatModal({ pending, onClose }: {
+  pending: PendingDeleteChat | null;
+  onClose: () => void;
+}) {
+  return (
+    <ConfirmationModal
+      isOpen={pending !== null}
+      title="Delete Chat"
+      message={`Do you want to delete this chat?${
+        pending?.open ? '\nThis chat is open and will be closed before deletion.' : ''
+      }`}
+      onConfirm={() => {
+        if (!pending) return;
+        ACPBridge.deleteHistoryConversations(pending.projectPath, [pending.conversationId]);
+        onClose();
+      }}
+      confirmLabel="Yes"
+      cancelLabel="No"
+      onCancel={onClose}
+    />
+  );
+}
+
 /**
  * The header names the listed chats and offers "Close all" while any chat is open. Pinned chats always show
  * the pin (unpinning them) before the status indicator; closed ones have no close button. Pinning, renaming, exporting,
@@ -87,11 +116,7 @@ export function OpenChatList({
   onAction,
 }: OpenChatListProps & { onAction?: () => void }) {
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
-  const [pendingDeleteChat, setPendingDeleteChat] = useState<{
-    conversationId: string;
-    projectPath: string;
-    open: boolean;
-  } | null>(null);
+  const [pendingDeleteChat, setPendingDeleteChat] = useState<PendingDeleteChat | null>(null);
   const {
     listRef,
     dropTarget,
@@ -254,24 +279,7 @@ export function OpenChatList({
           );
         })}
       </div>
-      <ConfirmationModal
-        isOpen={pendingDeleteChat !== null}
-        title="Delete Chat"
-        message={`Do you want to delete this chat?${
-          pendingDeleteChat?.open ? '\nThis chat is open and will be closed before deletion.' : ''
-        }`}
-        onConfirm={() => {
-          if (!pendingDeleteChat) return;
-          ACPBridge.deleteHistoryConversations(
-            pendingDeleteChat.projectPath,
-            [pendingDeleteChat.conversationId]
-          );
-          setPendingDeleteChat(null);
-        }}
-        confirmLabel="Yes"
-        cancelLabel="No"
-        onCancel={() => setPendingDeleteChat(null)}
-      />
+      <DeleteChatModal pending={pendingDeleteChat} onClose={() => setPendingDeleteChat(null)} />
     </div>
   );
 }

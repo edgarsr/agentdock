@@ -345,6 +345,7 @@ export interface HistorySessionMeta {
   hasNotes?: boolean;
   parentChatId?: string;
   createdByAgent?: string;
+  connectedChatIds?: string[];
 }
 
 export interface ContentChunk {

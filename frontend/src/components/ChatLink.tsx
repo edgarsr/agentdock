@@ -4,6 +4,7 @@ import { ACPBridge } from '../utils/bridge';
 import { browserBaseUrlFrom, chatUrl } from '../utils/chatLinks';
 
 export const BrowserBaseUrl = createContext<string | null>(null);
+export const ConversationTitlesContext = createContext<ReadonlyMap<string, string>>(new Map());
 
 export interface ChatUiContextValue {
   availableAgents: AgentOption[];

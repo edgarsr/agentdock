@@ -1,17 +1,19 @@
 import { memo, useContext, useState, useSyncExternalStore } from 'react';
 import type { ClipboardEvent as ReactClipboardEvent } from 'react';
-import { Copy, EllipsisVertical, FileText, Globe, ImageOff, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { BookmarkX, Copy, EllipsisVertical, FileText, Globe, ImageOff, MessageSquare, Pencil, Plus, X } from 'lucide-react';
 import type { ConversationNotesController } from '../../hooks/useConversationNotes';
 import { useProjectBookmarks } from '../../hooks/useProjectBookmarks';
-import type { ConversationBookmark, Message } from '../../types/chat';
+import { conversationKeyOf } from '../../types/chat';
+import type { ChatTab, ConversationBookmark, HistorySessionMeta, Message } from '../../types/chat';
 import { ACPBridge } from '../../utils/bridge';
 import { chatUrl, formatChatTarget, parseChatLinkTarget } from '../../utils/chatLinks';
 import { localFileHref, parseLocalFileTarget } from '../../utils/linkClicks';
 import { openFile } from '../../utils/openFile';
 import { createBookmarkId, parsePromptTarget, promptBookmarkTitle } from '../../utils/promptBookmarks';
 import { storedImageUrl } from '../../utils/imageUrls';
-import { BrowserBaseUrl } from '../ChatLink';
+import { BrowserBaseUrl, ConversationTitlesContext, useChatUi } from '../ChatLink';
 import { RowAction, rowButtonClassName, rowFocusClassName, sidebarRowClassName } from '../tabbar/rows';
+import { getAgentIcon } from '../tabbar/TabIcons';
 import { useTabReordering } from '../tabbar/useTabReordering';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Checkbox';
@@ -66,22 +68,26 @@ export function ConversationBookmarks({
   conversationId,
   notes,
   prompts,
+  historyList,
+  chats,
   onOpenConversation,
-  conversationTitles,
   onOpenImage,
   previewImage,
 }: {
   conversationId: string;
   notes: ConversationNotesController;
   prompts: Message[];
+  historyList: HistorySessionMeta[];
+  chats: ChatTab[];
   onOpenConversation: (conversationId: string, promptNumber?: number) => void;
-  conversationTitles: ReadonlyMap<string, string>;
   onOpenImage: (src: string) => void;
   previewImage: string | null;
 }) {
   const [form, setForm] = useState<BookmarkFormState | null>(null);
   const projectBasePath = useSyncExternalStore(subscribeProjectBasePath, () => window.__PROJECT_BASE_PATH ?? '');
   const browserBaseUrl = useContext(BrowserBaseUrl);
+  const conversationTitles = useContext(ConversationTitlesContext);
+  const { availableAgents } = useChatUi();
   const projectBookmarks = useProjectBookmarks();
 
   const resolveChatLink = (value: string) =>
@@ -185,12 +191,24 @@ export function ConversationBookmarks({
     if (closeDialog) setForm(null);
   };
 
+  const chatAgentId = (target: string): string | undefined => {
+    const chat = parseChatLinkTarget(target);
+    if (!chat) return undefined;
+    const open = chats.find((item) => !item.closed && conversationKeyOf(item) === chat.conversationId);
+    if (open?.agentId) return open.agentId;
+    return historyList.find((item) => item.conversationId === chat.conversationId)?.adapterName || undefined;
+  };
+
   const renderBookmarkLink = (bookmark: ConversationBookmark, shouldSuppressClick: (id: string) => boolean) => {
     const href = bookmarkHref(bookmark);
+    const agentId = bookmark.kind === 'chat' ? chatAgentId(bookmark.target) : undefined;
+    const hasAgent = Boolean(agentId && availableAgents.some((agent) => agent.id === agentId));
     const Icon = BOOKMARK_ICONS[bookmark.kind] ?? FileText;
     const content = (
       <>
-        <Icon size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />
+        {hasAgent
+          ? <span className="flex items-center justify-center">{getAgentIcon(agentId, availableAgents)}</span>
+          : <Icon size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />}
         <span className="min-w-0 truncate">{bookmarkLabel(bookmark, conversationId, prompts, conversationTitles)}</span>
       </>
     );
@@ -267,8 +285,8 @@ export function ConversationBookmarks({
                 }),
               },
               {
-                label: isGlobal ? 'Delete from all chats' : 'Delete',
-                icon: <Trash2 size={13} aria-hidden="true" />,
+                label: isGlobal ? 'Remove from all chats' : 'Remove',
+                icon: <BookmarkX size={13} aria-hidden="true" />,
                 onClick: () => handleDelete(bookmark.id, isGlobal),
               },
             ], true)}

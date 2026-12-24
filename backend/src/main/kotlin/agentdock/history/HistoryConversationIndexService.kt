@@ -118,7 +118,8 @@ internal object HistoryConversationIndexService {
             ),
             sessions = updatedSessions,
             parentChatId = mergedConversation?.parentChatId ?: parentChatId?.trim()?.takeIf { it.isNotBlank() },
-            createdByAgent = mergedConversation?.createdByAgent ?: createdByAgent?.trim()?.takeIf { it.isNotBlank() }
+            createdByAgent = mergedConversation?.createdByAgent ?: createdByAgent?.trim()?.takeIf { it.isNotBlank() },
+            connectedChatIds = mergedConversation?.connectedChatIds.orEmpty()
         )
 
         sameConversationIndices.asReversed().forEach { index -> conversations.removeAt(index) }
@@ -318,6 +319,36 @@ internal object HistoryConversationIndexService {
         return true
     }
 
+    @Synchronized
+    fun linkConnectedConversations(
+        projectPath: String?,
+        firstChatId: String,
+        secondChatId: String
+    ): Boolean {
+        val cleanProjectPath = canonicalHistoryProjectPath(projectPath)
+        val first = runCatching { HistoryStorage.requireSafeConversationId(firstChatId) }.getOrNull().orEmpty()
+        val second = runCatching { HistoryStorage.requireSafeConversationId(secondChatId) }.getOrNull().orEmpty()
+        if (cleanProjectPath.isBlank() || first.isBlank() || second.isBlank() || first == second) return false
+
+        val indexFile = HistoryStorage.ensureProjectIndexFile(cleanProjectPath)
+        val existing = HistoryStorage.readProjectIndex(indexFile)
+        var changed = false
+        val updated = existing.map { conversation ->
+            val peer = when (conversation.id) {
+                first -> second
+                second -> first
+                else -> return@map conversation
+            }
+            if (peer in conversation.connectedChatIds) return@map conversation
+            changed = true
+            conversation.copy(connectedChatIds = conversation.connectedChatIds + peer)
+        }
+        if (changed) {
+            HistoryStorage.writeProjectIndex(indexFile, updated)
+        }
+        return changed
+    }
+
     private fun mergeIndexConversations(
         left: HistoryConversationIndexEntry,
         right: HistoryConversationIndexEntry
@@ -370,7 +401,8 @@ internal object HistoryConversationIndexService {
             createdAt = if (mergedSessionsByKey.isEmpty()) listOfNotNull(left.createdAt, right.createdAt).minOrNull() else null,
             updatedAt = if (mergedSessionsByKey.isEmpty()) listOfNotNull(left.updatedAt, right.updatedAt).maxOrNull() else null,
             parentChatId = left.parentChatId ?: right.parentChatId,
-            createdByAgent = left.createdByAgent ?: right.createdByAgent
+            createdByAgent = left.createdByAgent ?: right.createdByAgent,
+            connectedChatIds = (left.connectedChatIds + right.connectedChatIds).distinct().filter { it != left.id }
         )
     }
 

@@ -28,7 +28,8 @@ data class SessionMeta(
     val group: String? = null,
     val hasNotes: Boolean = false,
     val parentChatId: String? = null,
-    val createdByAgent: String? = null
+    val createdByAgent: String? = null,
+    val connectedChatIds: List<String> = emptyList()
 )
 
 @Serializable
@@ -136,7 +137,8 @@ internal data class HistoryConversationIndexEntry(
     val createdAt: Long? = null,
     val updatedAt: Long? = null,
     val parentChatId: String? = null,
-    val createdByAgent: String? = null
+    val createdByAgent: String? = null,
+    val connectedChatIds: List<String> = emptyList()
 )
 
 @Serializable
