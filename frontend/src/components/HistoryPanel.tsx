@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { conversationKeyOf } from '../types/chat';
 import type { AgentOption, ChatTab, HistorySessionMeta, TabUiFlags } from '../types/chat';
 import ConfirmationModal from './ConfirmationModal';
-import { Archive, ArchiveRestore, Bot, Folder, FolderInput, RefreshCw, Funnel, Pin, Search, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, Bot, CornerDownRight, Folder, FolderInput, RefreshCw, Funnel, Pin, Search, Trash2, X } from 'lucide-react';
 import { ACPBridge } from '../utils/bridge';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { SectionRowButton, sectionRowButtonClassName } from './ui/SectionList';
@@ -93,12 +93,14 @@ export default function HistoryPanel({
     selectedConversationIds,
     pendingDeleteIds,
     agent,
+    starter,
     searchQuery,
     editingId,
     isDeleting,
     deleteErrors,
     adapterDisplay,
     uniqueAgentsInHistory,
+    hasAgentStartedChats,
     filteredHistoryList,
     snippets,
     isTextSearching,
@@ -109,6 +111,7 @@ export default function HistoryPanel({
     formatDate,
     formatConversationLength,
     setAgent,
+    setStarter,
     setSearchQuery,
     setEditingId,
     confirmDelete,
@@ -134,7 +137,7 @@ export default function HistoryPanel({
   const [renderLimit, setRenderLimit] = useState(RENDER_BATCH);
   const moreRef = useRef<HTMLDivElement>(null);
   const hasMore = filteredHistoryList.length > renderLimit;
-  useEffect(() => setRenderLimit(RENDER_BATCH), [searchQuery, agent, group]);
+  useEffect(() => setRenderLimit(RENDER_BATCH), [searchQuery, agent, starter, group]);
   // Recreated after each batch, so a batch not filling the view adds the next one.
   useEffect(() => {
     const more = moreRef.current;
@@ -148,7 +151,7 @@ export default function HistoryPanel({
 
   const tabByConversationId = useMemo(() => new Map(tabs.map((tab) => [conversationKeyOf(tab), tab])), [tabs]);
   const hasOpenPendingChat =tabs.some((tab) => pendingDeleteIds.includes(conversationKeyOf(tab)));
-  const filterActive = agent !== null || group !== null;
+  const filterActive = agent !== null || starter !== null || group !== null;
   const selectedItems = historyList.filter((item) => selectedConversationIds.includes(item.conversationId));
   // Pins all once any is unpinned or none is selected, otherwise unpins all.
   const pinSelected = selectedItems.length === 0 || selectedItems.some((item) => !item.pinned);
@@ -187,7 +190,7 @@ export default function HistoryPanel({
             ) : null}
           </div>
 
-          {uniqueAgentsInHistory.length > 1 || groups.length > 0 ? (
+          {uniqueAgentsInHistory.length > 1 || hasAgentStartedChats || groups.length > 0 ? (
             <PopupMenu
               renderTrigger={(trigger) => (
                 <Tooltip variant="minimal" content="Filter">
@@ -212,6 +215,17 @@ export default function HistoryPanel({
                     ...uniqueAgentsInHistory.map((id) => ({ value: id, label: adapterDisplay.get(id)?.name || id })),
                   ],
                   setAgent
+                )] : []),
+                ...(hasAgentStartedChats ? [filterSubmenu(
+                  'Started by',
+                  <CornerDownRight size={12} aria-hidden="true" />,
+                  starter,
+                  [
+                    { value: null, label: 'All' },
+                    { value: 'user', label: 'User' },
+                    { value: 'agents', label: 'Agents' },
+                  ],
+                  setStarter
                 )] : []),
                 ...(groups.length > 0 ? [filterSubmenu(
                   'Group',

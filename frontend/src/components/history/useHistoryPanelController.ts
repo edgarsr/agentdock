@@ -41,6 +41,8 @@ export function useHistoryPanelController(
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
   const [deleteProjectPath, setDeleteProjectPath] = useState<string>('');
   const [agent, setAgent] = useState<string | null>(null);
+  /** `'user'`, `'agents'` or `null` for all. */
+  const [starter, setStarter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -111,16 +113,21 @@ export function useHistoryPanelController(
     ? agent
     : null;
 
+  // Without agent-started chats the filter is not offered and lists all.
+  const hasAgentStartedChats = useMemo(() => historyList.some((item) => item.createdByAgent), [historyList]);
+  const starterFilter = hasAgentStartedChats ? starter : null;
+
   const { titleMatches, otherItems } = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    const items = agentFilter === null && group === null ? historyList : historyList.filter((item) =>
+    const items = agentFilter === null && starterFilter === null && group === null ? historyList : historyList.filter((item) =>
       (agentFilter === null || getItemAgents(item).includes(agentFilter)) &&
+      (starterFilter === null || Boolean(item.createdByAgent) === (starterFilter === 'agents')) &&
       (group === null || (item.group ?? '') === group)
     );
     if (!query) return { titleMatches: items, otherItems: [] };
     const matches = (item: HistorySessionMeta) => item.title.toLowerCase().includes(query);
     return { titleMatches: items.filter(matches), otherItems: items.filter((item) => !matches(item)) };
-  }, [historyList, agentFilter, searchQuery, group]);
+  }, [historyList, agentFilter, starterFilter, searchQuery, group]);
 
   // After a pause in the typing, searches the text of the most recent conversations without a title match;
   // its matches follow the title matches.
@@ -253,12 +260,14 @@ export function useHistoryPanelController(
     selectedConversationIds,
     pendingDeleteIds,
     agent: agentFilter,
+    starter: starterFilter,
     searchQuery,
     editingId,
     isDeleting,
     deleteErrors,
     adapterDisplay,
     uniqueAgentsInHistory,
+    hasAgentStartedChats,
     filteredHistoryList,
     snippets,
     isTextSearching,
@@ -269,6 +278,7 @@ export function useHistoryPanelController(
     formatDate,
     formatConversationLength,
     setAgent,
+    setStarter,
     setSearchQuery,
     setEditingId,
     confirmDelete,
