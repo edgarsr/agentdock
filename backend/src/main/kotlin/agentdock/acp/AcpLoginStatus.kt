@@ -42,7 +42,7 @@ internal object AcpLoginStatus {
     }
 
     /**
-     * Sends the draft-RFD `auth/status` request raw: Kotlin SDK 0.34.0 models an older response
+     * Sends the draft-RFD `auth/status` request raw: Kotlin SDK 0.37.0 models an older response
      * shape (`authenticated`) than adapters send (`state`).
      */
     private suspend fun resolveAcp(adapterId: String, service: AcpClientService): Boolean? = try {

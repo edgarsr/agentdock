@@ -187,34 +187,24 @@ class AcpRuntimeMetadataTest {
     }
 
     @Test
-    fun `config option update extractor returns session id and config options`() {
-        val params = Json.parseToJsonElement(
+    fun `config option update provides current reasoning effort`() {
+        val configOptions = Json.parseToJsonElement(
             """
-            {
-              "sessionId": "session-2",
-              "update": {
-                "sessionUpdate": "config_option_update",
-                "configOptions": [
-                  {
-                    "id": "reasoning_effort",
-                    "category": "thought_level",
-                    "type": "select",
-                    "currentValue": "high",
-                    "options": [
-                      { "value": "medium", "name": "Medium" },
-                      { "value": "high", "name": "High" }
-                    ]
-                  }
+            [
+              {
+                "id": "reasoning_effort",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": "high",
+                "options": [
+                  { "value": "medium", "name": "Medium" },
+                  { "value": "high", "name": "High" }
                 ]
               }
-            }
+            ]
             """.trimIndent()
         )
 
-        val (sessionId, configOptions) = extractConfigOptionsUpdate(params)!!
-
-        assertEquals("session-2", sessionId)
-        assertEquals("session-2", extractSessionUpdateSessionId(params))
         val metadata = runtimeMetadataFromConfigOptionsJson(configOptions)
         assertEquals("high", metadata.currentReasoningEffortId)
     }

@@ -24,7 +24,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.agentclientprotocol:acp:0.34.0") {
+    implementation("com.agentclientprotocol:acp:${providers.gradleProperty("acpSdkVersion").get()}") {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
         exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-bom")
         exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-core")

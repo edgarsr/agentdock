@@ -5,6 +5,7 @@ import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.common.SessionCreationParameters
+import com.agentclientprotocol.common.SessionEvent
 import com.agentclientprotocol.model.ContentBlock
 import com.agentclientprotocol.model.CreateElicitationRequest
 import com.agentclientprotocol.model.CreateElicitationResponse
@@ -26,7 +27,6 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import agentdock.acp.AcpAdapterPaths
 import agentdock.acp.AcpClientService
 import agentdock.acp.applySessionConfigOptions
-import agentdock.acp.awaitPendingSessionUpdates
 import agentdock.acp.ensureSharedProcessStarted
 import agentdock.acp.findReasoningEffortOption
 import agentdock.acp.resolveModelToApply
@@ -42,6 +42,7 @@ internal class GitCommitAcpExecutor(
         private val GENERATION_TIMEOUT = 2.minutes
     }
 
+    @OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
     suspend fun generateMessage(
         config: GitCommitGenerationConfig,
         prompt: String,
@@ -71,7 +72,6 @@ internal class GitCommitAcpExecutor(
                 ephemeralSessionId = sessionId.value
                 acpService.bindLiveSessionOwner(commitChatId, sessionId.value)
                 object : ClientSessionOperations {
-                    @OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
                     override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse =
                         CreateElicitationResponse(ElicitationAction.Cancel)
 
@@ -84,8 +84,7 @@ internal class GitCommitAcpExecutor(
                         return RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
                     }
 
-                    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) {
-                    }
+                    override suspend fun notify(event: SessionEvent) = Unit
                 }
             }
 
@@ -124,12 +123,10 @@ internal class GitCommitAcpExecutor(
                             appendVisibleAssistantText(responseText, event.update)
                         }
                     }
-                    acpService.awaitPendingSessionUpdates(adapterInfo.id)
                 }
             } catch (_: TimeoutCancellationException) {
                 withContext(NonCancellable) {
                     runCatching { session?.cancel() }
-                    runCatching { acpService.awaitPendingSessionUpdates(adapterInfo.id) }
                 }
                 error("Commit message generation timed out after 2 minutes. You can write the message manually.")
             }
@@ -145,6 +142,7 @@ internal class GitCommitAcpExecutor(
             parsed
         } finally {
             acpService.bindLiveSessionOwner(commitChatId, null)
+            session?.forget()
             val sessionId = ephemeralSessionId
             val projectBasePath = project.basePath
             val adapterId = adapterInfo.id

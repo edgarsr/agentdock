@@ -397,21 +397,11 @@ internal fun AcpBridge.installConversationQueries() {
         }
         scope.launch(Dispatchers.Default) {
             val injected = try {
-                service.steer(chatId, parsed.blocks)
+                service.steer(chatId, parsed)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 false
-            }
-            if (injected) {
-                // The output the agent sent before taking the message stays before it.
-                val adapterName = service.activeAdapterName(chatId).orEmpty()
-                if (adapterName.isNotEmpty()) service.awaitPendingSessionUpdates(adapterName)
-                val event = JsonObject(buildStoredContentChunk("assistant", "steering_prompt", timestampMillis = System.currentTimeMillis()) +("blocks" to JsonArray(parsed.rawBlocks)))
-                withChatDelivery(chatId) {
-                    recordStoredEvent(chatId, service.sessionId(chatId).orEmpty(), adapterName, event, isReplay = false)
-                    dispatchContentChunkJson(JsonObject(event + ("chatId" to JsonPrimitive(chatId))).toString())
-                }
             }
             pushBridgeOperationResult(
                 parsed.requestId, chatId, "steer_prompt", ok = injected,

@@ -152,22 +152,6 @@ internal suspend fun Protocol.collectConfigOptionsCatalog(
     )
 }
 
-internal fun extractConfigOptionsUpdate(params: JsonElement?): Pair<String, JsonElement>? {
-    val sessionId = extractSessionUpdateSessionId(params) ?: return null
-    if (sessionId.isEmpty()) return null
-    val paramsObject = params as? JsonObject ?: return null
-    val updateObject = paramsObject["update"] as? JsonObject ?: return null
-    val updateType = updateObject["sessionUpdate"]?.jsonPrimitive?.contentOrNull ?: return null
-    if (updateType != "config_option_update") return null
-    val configOptions = updateObject["configOptions"] as? JsonArray ?: return null
-    return sessionId to configOptions
-}
-
-internal fun extractSessionUpdateSessionId(params: JsonElement?): String? {
-    val paramsObject = params as? JsonObject ?: return null
-    return paramsObject["sessionId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-}
-
 private fun parseConfigOption(element: JsonElement): AcpConfigOption? {
     val option = element as? JsonObject ?: return null
     val id = option["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()

@@ -106,7 +106,6 @@ private suspend fun AcpClientService.initializeSharedProcessWithinBudget(
             }
         }
         if (lastError != null) throw lastError
-        ensureAsyncSessionUpdates(sharedProcess)
     }
 
     startProcess()
@@ -212,12 +211,18 @@ private suspend fun AcpClientService.initializeFreshProcessAttempt(
             },
             outputStream.bufferedWriter(Charsets.UTF_8).asLineWriter()
         )
-        val protocol = Protocol(protocolScope, transport)
+        val protocol = Protocol(protocolScope, AcpSteeringTransport(transport))
         sharedProcess.protocol = protocol
-        val client = Client(protocol, globalElicitationHandler = {
-            // A request outside a chat has no UI owner; do not leave the agent waiting for one.
-            CreateElicitationResponse(ElicitationAction.Cancel)
-        })
+        val client = Client(
+            protocol,
+            globalElicitationHandler = {
+                // A request outside a chat has no UI owner.
+                CreateElicitationResponse(ElicitationAction.Cancel)
+            },
+            globalSessionUpdateHandler = { sessionId, update, _ ->
+                if (diagnostics == null) handleSessionMetadata(adapterInfo.id, sessionId.value, update)
+            }
+        )
         sharedProcess.client = client
         protocol.start()
 
@@ -339,7 +344,7 @@ private fun java.io.BufferedReader.asLineFlow(onAuthStatusCapability: (Boolean) 
 /**
  * Returns the initialize response [line] without `agentCapabilities.auth.status`, or null when
  * [line] is not an initialize response. The ACP schema advertises that capability as an object
- * (`{}`), but Kotlin SDK 0.34.0 decodes it as Boolean and then fails the whole response.
+ * (`{}`), but Kotlin SDK 0.37.0 decodes it as Boolean and then fails the whole response.
  * [onAuthStatusCapability] receives whether the agent advertised it, for the plugin to send
  * `auth/status` raw (see `AcpLoginStatus`). Remove once the SDK decodes the object.
  */

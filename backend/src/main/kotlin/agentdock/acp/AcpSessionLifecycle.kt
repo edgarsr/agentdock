@@ -2,7 +2,6 @@ package agentdock.acp
 
 import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.SessionCreationParameters
-import com.agentclientprotocol.model.AcpCreatedSessionResponse
 import com.agentclientprotocol.model.SessionConfigOption
 import com.agentclientprotocol.model.SessionId
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +44,7 @@ internal suspend fun AcpClientService.startAgent(
             }
 
             if (currentStatus != AcpClientService.Status.NotStarted) {
-                context.stop()
+                context.detach()
             }
 
             if (!AcpAdapterPaths.isDownloaded(requestedAdapterName)) {
@@ -62,20 +61,12 @@ internal suspend fun AcpClientService.startAgent(
                 context.sharedProcess = sharedProc
 
                 ensureSharedProcessStarted(sharedProc, adapterInfo, forceRestart)
-                ensureAsyncSessionUpdates(sharedProc)
 
                 val client = sharedProc.client
                     ?: throw IllegalStateException("ACP client was not initialized for adapter '$requestedAdapterName'")
                 val cwd = project.basePath ?: System.getProperty("user.dir")
 
-                var createdSessionMetadata: AcpClientService.AdapterRuntimeMetadata? = null
-                val factory = ClientOperationsFactory { sessionId, sessionResponse ->
-                    createdSessionMetadata = sessionResponse.runtimeMetadata()
-                    context.sessionIdRef.compareAndSet(null, sessionId.value)
-                    bindLiveSessionOwner(chatId, sessionId.value)
-                    createSharedSessionOperations(sessionId.value)
-                }
-
+                val factory = sessionOperationsFactory(context, adapterInfo)
                 val params = SessionCreationParameters(
                     cwd = cwd,
                     mcpServers = buildMcpServers(project, chatId, sharedProc.mcpHttpAvailable)
@@ -83,19 +74,10 @@ internal suspend fun AcpClientService.startAgent(
                 val session = createOrResumeSession(client, params, factory, resumeSessionId)
 
                 context.session = session
-                context.sessionIdRef.set(session.sessionId.value)
-                bindLiveSessionOwner(chatId, session.sessionId.value)
                 if (resumeSessionId != null && session.sessionId.value == resumeSessionId) {
                     systemInstructionsInjectedSessionIds.add(session.sessionId.value)
                 }
 
-                val runtimeMetadata = createdSessionMetadata ?: adapterRuntimeMetadataMap[requestedAdapterName]
-                context.activeAdapterNameRef.set(requestedAdapterName)
-                if (createdSessionMetadata != null) {
-                    updateSessionRuntimeMetadata(adapterInfo, createdSessionMetadata!!, context, applyCurrentValues = false)
-                } else {
-                    context.runtimeMetadataRef.set(runtimeMetadata)
-                }
                 context.syncAppliedConfigGeneration()
                 val applied = applySessionConfigOptions(
                     context = context,
@@ -106,7 +88,7 @@ internal suspend fun AcpClientService.startAgent(
 
                 context.statusRef.set(AcpClientService.Status.Ready)
             } catch (e: Exception) {
-                context.stop()
+                context.detach()
                 context.statusRef.set(AcpClientService.Status.Error)
                 throw e
             }
@@ -168,11 +150,31 @@ internal fun AcpClientService.AgentContext.syncAppliedConfigGeneration() {
     appliedConfigGeneration = sharedProcess?.configGeneration?.get() ?: -1L
 }
 
-private fun AcpCreatedSessionResponse.runtimeMetadata(): AcpClientService.AdapterRuntimeMetadata? = runCatching {
-    runtimeMetadataFromConfigOptionsJson(
-        Json.encodeToJsonElement(ListSerializer(SessionConfigOption.serializer()), configOptions.orEmpty())
-    )
-}.getOrNull()
+internal fun List<SessionConfigOption>.runtimeMetadata(): AcpClientService.AdapterRuntimeMetadata? =
+    if (isEmpty()) null else runCatching {
+        runtimeMetadataFromConfigOptionsJson(Json.encodeToJsonElement(ListSerializer(SessionConfigOption.serializer()), this))
+    }.getOrNull()?.takeIf { it.configOptions.isNotEmpty() }
+
+// The SDK drains queued updates after the factory and before the opening call returns.
+// Install the initial snapshot here so it cannot overwrite a more recent update.
+private fun AcpClientService.sessionOperationsFactory(
+    context: AcpClientService.AgentContext,
+    adapterInfo: AcpAdapterConfig.AdapterInfo,
+    loading: Boolean = false,
+    preferredModeId: String? = null
+) = ClientOperationsFactory { sessionId, response ->
+    context.sessionIdRef.set(sessionId.value)
+    context.activeAdapterNameRef.set(adapterInfo.id)
+    bindLiveSessionOwner(context.chatId, sessionId.value)
+    val metadata = response.configOptions.orEmpty().runtimeMetadata()
+    if (metadata != null) {
+        updateSessionRuntimeMetadata(adapterInfo, metadata, context, applyCurrentValues = false)
+    } else {
+        context.runtimeMetadataRef.set(adapterRuntimeMetadataMap[adapterInfo.id])
+        preferredModeId?.trim()?.takeIf(String::isNotEmpty)?.let(context.activeModeIdRef::set)
+    }
+    createSharedSessionOperations(sessionId.value, loading)
+}
 
 @Suppress("OPT_IN_USAGE")
 internal suspend fun AcpClientService.loadSession(
@@ -188,7 +190,7 @@ internal suspend fun AcpClientService.loadSession(
         context.lifecycleMutex.withLock {
             val requestedAdapterName = AcpAdapterPaths.getAdapterInfo(adapterName).id
             if (context.statusRef.get() != AcpClientService.Status.NotStarted) {
-                context.stop()
+                context.detach()
             }
 
             context.statusRef.set(AcpClientService.Status.Initializing)
@@ -199,14 +201,11 @@ internal suspend fun AcpClientService.loadSession(
                     context = context,
                     adapterName = requestedAdapterName,
                     sessionId = sessionId,
-                    preferredModeId = preferredModeId,
-                    deliverReplay = deliverReplay
+                    preferredModeId = preferredModeId
                 )
-                context.ignoreUpdatesUntilPrompt = true
-                context.allowReplayDelivery = true
                 context.statusRef.set(AcpClientService.Status.Ready)
             } catch (e: Exception) {
-                context.stop()
+                context.detach()
                 context.statusRef.set(AcpClientService.Status.Error)
                 throw e
             }
@@ -219,71 +218,31 @@ internal suspend fun AcpClientService.loadSessionIntoContext(
     context: AcpClientService.AgentContext,
     adapterName: String,
     sessionId: String,
-    preferredModeId: String?,
-    deliverReplay: Boolean
+    preferredModeId: String?
 ) {
     val adapterInfo = AcpAdapterPaths.getAdapterInfo(adapterName)
     val requestedAdapterName = adapterInfo.id
-    if (deliverReplay) {
-        replayOwnerBySessionId[sessionId] = context.chatId
-    }
-
     val sharedProc = activeProcesses.computeIfAbsent(requestedAdapterName) {
         createSharedProcess(requestedAdapterName)
     }
     context.sharedProcess = sharedProc
 
     ensureSharedProcessStarted(sharedProc, adapterInfo)
-    ensureAsyncSessionUpdates(sharedProc)
-    context.sessionIdRef.set(sessionId)
 
     val client = sharedProc.client
         ?: throw IllegalStateException("ACP client was not initialized for adapter '$requestedAdapterName'")
     val cwd = project.basePath ?: System.getProperty("user.dir")
 
-    var loadedSessionMetadata: AcpClientService.AdapterRuntimeMetadata? = null
-    val factory = ClientOperationsFactory { sessionId, sessionResponse ->
-        loadedSessionMetadata = sessionResponse.runtimeMetadata()
-        context.sessionIdRef.set(sessionId.value)
-        bindLiveSessionOwner(context.chatId, sessionId.value)
-        if (deliverReplay) {
-            replayOwnerBySessionId[sessionId.value] = context.chatId
-        }
-        createSharedSessionOperations(sessionId.value)
-    }
-
+    val factory = sessionOperationsFactory(context, adapterInfo, loading = true, preferredModeId = preferredModeId)
     val params = SessionCreationParameters(
         cwd = cwd,
         mcpServers = buildMcpServers(project, context.chatId, sharedProc.mcpHttpAvailable)
     )
     val session = client.loadSession(SessionId(sessionId), params, factory)
-
-    context.sessionIdRef.set(session.sessionId.value)
-    bindLiveSessionOwner(context.chatId, session.sessionId.value)
-    if (deliverReplay) {
-        replayOwnerBySessionId[session.sessionId.value] = context.chatId
-    }
     systemInstructionsInjectedSessionIds.add(session.sessionId.value)
 
     context.session = session
-    context.activeAdapterNameRef.set(requestedAdapterName)
-
-    val runtimeMetadata = loadedSessionMetadata ?: adapterRuntimeMetadataMap[requestedAdapterName]
-    if (loadedSessionMetadata != null) {
-        updateSessionRuntimeMetadata(adapterInfo, loadedSessionMetadata!!, context, applyCurrentValues = false)
-    } else {
-        context.runtimeMetadataRef.set(runtimeMetadata)
-        preferredModeId?.trim()?.takeIf(String::isNotEmpty)?.let(context.activeModeIdRef::set)
-    }
     context.syncAppliedConfigGeneration()
-
-    try {
-        awaitPendingSessionUpdates(requestedAdapterName)
-    } finally {
-        if (deliverReplay) {
-            replayOwnerBySessionId.remove(session.sessionId.value, context.chatId)
-        }
-    }
 }
 
 @Suppress("OPT_IN_USAGE")

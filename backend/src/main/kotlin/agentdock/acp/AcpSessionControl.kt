@@ -6,18 +6,14 @@ import com.agentclientprotocol.model.PermissionOptionId
 import com.agentclientprotocol.model.RequestPermissionOutcome
 import com.agentclientprotocol.model.RequestPermissionResponse
 import com.agentclientprotocol.rpc.ACPJson
-import com.agentclientprotocol.rpc.MethodName
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import agentdock.systeminstructions.SystemInstructionsStore
 import kotlin.time.Duration.Companion.seconds
@@ -78,17 +74,18 @@ internal fun AcpClientService.prompt(chatId: String, blocks: List<ContentBlock>)
         session.prompt(promptBlocks).collect { event ->
             when (event) {
                 is Event.SessionUpdateEvent -> {
-                    if (context.promptGeneration.get() == promptGeneration && !context.ignoreUpdatesUntilPrompt) {
-                        context.deliverSessionUpdate(event.update, false, null)
+                    if (context.promptGeneration.get() != promptGeneration) return@collect
+                    if (activeAdapterName != null) {
+                        handleSessionMetadata(activeAdapterName, session.sessionId.value, event.update, context)
+                    }
+                    if (!context.ignoreUpdatesUntilPrompt && context.promptGeneration.get() == promptGeneration) {
+                        context.deliverSessionUpdate(event.update, false, event._meta)
                     }
                 }
                 is Event.PromptResponseEvent -> promptResponseReceived = true
             }
         }
         val isCurrentPrompt = context.promptGeneration.get() == promptGeneration && !context.ignoreUpdatesUntilPrompt
-        if (isCurrentPrompt && !activeAdapterName.isNullOrBlank()) {
-            awaitPendingSessionUpdates(activeAdapterName)
-        }
         if (isCurrentPrompt && promptResponseReceived) {
             emit(AcpEvent.PromptDone)
         }
@@ -105,25 +102,22 @@ internal fun AcpClientService.prompt(chatId: String, blocks: List<ContentBlock>)
 }
 
 /**
- * Adds [blocks] to the turn the agent is running, through the `_session/steering` extension.
+ * Adds [prompt] to the turn the agent is running, through the `_session/steering` extension.
  * Returns false when the agent did not take them: no turn was running, so they need a prompt of their own.
  */
-internal suspend fun AcpClientService.steer(chatId: String, blocks: List<ContentBlock>): Boolean {
+internal suspend fun AcpClientService.steer(chatId: String, prompt: ParsedBlocksPayload): Boolean {
     val context = sessions[chatId] ?: return false
     // A cancelled turn is still running until the agent ends it, but its output is ignored.
     if (context.statusRef.get() != AcpClientService.Status.Prompting || context.ignoreUpdatesUntilPrompt) return false
     val protocol = context.sharedProcess?.protocol ?: return false
     val sessionId = context.sessionIdRef.get() ?: return false
-    val response = protocol.sendRequestRaw(
-        MethodName("_session/steering"),
-        buildJsonObject {
-            put("sessionId", sessionId)
-            put("prompt", ACPJson.encodeToJsonElement(ListSerializer(ContentBlock.serializer()), blocks))
-            // Without it, an agent whose turn has just ended starts one the client does not know of.
-            put("_meta", buildJsonObject { put("steering", buildJsonObject { put("idleBehavior", "promptRequired") }) })
-        }
-    )
-    return ((response as? JsonObject)?.get("outcome") as? JsonPrimitive)?.contentOrNull == "injected"
+    val params = buildJsonObject {
+        put("sessionId", sessionId)
+        put("prompt", ACPJson.encodeToJsonElement(ListSerializer(ContentBlock.serializer()), prompt.blocks))
+        // A turn that has just ended must not silently start a new one.
+        put("_meta", buildJsonObject { put("steering", buildJsonObject { put("idleBehavior", "promptRequired") }) })
+    }
+    return AcpSteeringTransport.steer(protocol, sessionId, params, JsonArray(prompt.rawBlocks))
 }
 
 internal suspend fun AcpClientService.cancel(chatId: String) {
@@ -162,7 +156,7 @@ internal suspend fun AcpClientService.stopAgent(chatId: String) {
             }
         } finally {
             sessions.remove(chatId, context)
-            context.stop()
+            context.detach()
         }
     }
 }
@@ -200,7 +194,6 @@ internal fun AcpClientService.shutdown() {
     loginStatusStates.clear()
     availableCommandsByAdapter.clear()
     systemInstructionsInjectedSessionIds.clear()
-    replayOwnerBySessionId.clear()
     configProbeSessionKeys.clear()
 
     sessions.values.forEach { it.stop() }
@@ -211,12 +204,4 @@ internal fun AcpClientService.shutdown() {
     processes.forEach { shared ->
         runCatching { teardownAdapterProcess(shared) }
     }
-}
-
-internal suspend fun AcpClientService.awaitPendingSessionUpdates(adapterName: String) {
-    val sharedProc = activeProcesses[adapterName] ?: return
-    val queue = sharedProc.sessionUpdateQueue ?: return
-    val completed = CompletableDeferred<Unit>()
-    queue.send(QueuedSessionUpdate.Barrier(completed))
-    completed.await()
 }

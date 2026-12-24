@@ -153,5 +153,4 @@ internal suspend fun AcpClientService.ensureSharedProcessStarted(
     }
 
     updateAdapterInitializationState(adapterInfo.id, AcpClientService.AdapterInitializationStatus.Ready)
-    ensureAsyncSessionUpdates(sharedProcess)
 }

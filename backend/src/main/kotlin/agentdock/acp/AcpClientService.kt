@@ -4,9 +4,9 @@ import agentdock.mcp.BuiltInMcpServer
 import com.agentclientprotocol.client.Client
 import com.agentclientprotocol.client.ClientSession
 import com.agentclientprotocol.common.ClientSessionOperations
+import com.agentclientprotocol.common.SessionEvent
 import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.Protocol
-import com.agentclientprotocol.rpc.JsonRpcNotification
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import kotlinx.coroutines.CompletableDeferred
@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -238,10 +237,6 @@ class AcpClientService private constructor(val project: Project) {
         @Volatile var steeringSupported: Boolean = false
         @Volatile var protocolScope: CoroutineScope? = null
         @Volatile var isInitialized: Boolean = false
-        @Volatile var sessionUpdateWrapped: Boolean = false
-        @Volatile var sessionUpdateScope: CoroutineScope? = null
-        @Volatile var sessionUpdateQueue: Channel<QueuedSessionUpdate>? = null
-        @Volatile var sessionUpdateWorker: Job? = null
         val configGeneration = AtomicLong(0)
 
         /** Set once this object leaves [activeProcesses]; it must never start another process. */
@@ -299,13 +294,6 @@ class AcpClientService private constructor(val project: Project) {
             protocolScope?.coroutineContext?.cancel()
             protocolScope = null
             isInitialized = false
-            sessionUpdateQueue?.close()
-            sessionUpdateQueue = null
-            sessionUpdateWorker?.cancel()
-            sessionUpdateWorker = null
-            sessionUpdateScope?.coroutineContext?.cancel()
-            sessionUpdateScope = null
-            sessionUpdateWrapped = false
             configGeneration.incrementAndGet()
         }
     }
@@ -314,7 +302,6 @@ class AcpClientService private constructor(val project: Project) {
     internal val sessions = ConcurrentHashMap<String, AgentContext>()
     internal val activeProcesses = ConcurrentHashMap<String, SharedProcess>()
     internal val liveOwnerBySessionId = ConcurrentHashMap<String, String>()
-    internal val replayOwnerBySessionId = ConcurrentHashMap<String, String>()
     internal val configProbeSessionKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
     internal val fallbackProbeDirLock = Any()
     internal var activeFallbackProbeCount = 0
@@ -403,14 +390,6 @@ class AcpClientService private constructor(val project: Project) {
             return "The ACP transport is no longer active."
         }
 
-        if (sessionUpdateWrapped) {
-            val updateScopeActive = sessionUpdateScope?.coroutineContext?.get(Job)?.isActive == true
-            val updateWorkerActive = sessionUpdateWorker?.isActive == true
-            if (!updateScopeActive || !updateWorkerActive) {
-                return "The ACP update stream stopped unexpectedly."
-            }
-        }
-
         return null
     }
 
@@ -458,7 +437,6 @@ class AcpClientService private constructor(val project: Project) {
             sessionIdRef.get()?.let { systemInstructionsInjectedSessionIds.remove(it) }
             sessionIdRef.set(null)
             synchronized(liveOwnerBySessionId) { liveOwnerBySessionId.entries.removeIf { it.value == chatId } }
-            replayOwnerBySessionId.entries.removeIf { it.value == chatId }
             activeAdapterNameRef.set(null)
             activeModeIdRef.set(null)
             activeConfigValues.clear()
@@ -466,8 +444,17 @@ class AcpClientService private constructor(val project: Project) {
             releaseConnection()
         }
 
-        fun markBroken() {
+        // A live SDK client retains session IDs until close or forget, even after a raw session/close.
+        suspend fun detach() {
+            val previous = session
+            stop()
+            previous?.forget()
+        }
+
+        suspend fun markBroken() {
+            val previous = session
             releaseConnection()
+            previous?.forget()
             statusRef.set(Status.Error)
         }
 
@@ -506,11 +493,12 @@ class AcpClientService private constructor(val project: Project) {
 
     internal fun createAgentContext(chatId: String): AgentContext = AgentContext(chatId)
     internal fun createSharedProcess(adapterName: String): SharedProcess = SharedProcess(adapterName)
-    internal fun createSharedSessionOperations(sessionId: String): ClientSessionOperations =
-        SharedSessionOperations(sessionId)
+    internal fun createSharedSessionOperations(sessionId: String, loading: Boolean): ClientSessionOperations =
+        SharedSessionOperations(sessionId, loading)
 
     private inner class SharedSessionOperations(
-        val sessionId: String
+        val sessionId: String,
+        private var replaying: Boolean
     ) : ClientSessionOperations {
         @OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
         override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse =
@@ -553,32 +541,28 @@ class AcpClientService private constructor(val project: Project) {
             return deferred.await()
         }
 
-        override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) {
-            val replayOwnerChatId = replayOwnerBySessionId[sessionId]
-            val targetContext = if (replayOwnerChatId != null) {
-                sessions[replayOwnerChatId]?.takeIf { it.allowReplayDelivery }
-            } else {
-                liveOwnerBySessionId[sessionId]
-                    ?.let { ownerChatId -> sessions[ownerChatId] }
-                    ?.takeIf { it.allowReplayDelivery && it.sessionIdRef.get() == sessionId }
+        override suspend fun notify(event: SessionEvent) {
+            val chatId = liveOwnerBySessionId[sessionId] ?: return
+            val context = sessions[chatId]?.takeIf { it.sessionIdRef.get() == sessionId } ?: return
+            when (event) {
+                is SessionEvent.Setup -> if (replaying) {
+                    context.ignoreUpdatesUntilPrompt = true
+                    context.allowReplayDelivery = true
+                    replaying = false
+                }
+                is SessionEvent.Update -> {
+                    val update = event.update
+                    val adapter = context.activeAdapterNameRef.get() ?: return
+                    handleSessionMetadata(adapter, sessionId, update, context, replaying)
+                    if (!context.allowReplayDelivery) return
+                    if (!replaying && update is SessionUpdate.CurrentModeUpdate) {
+                        context.activeModeIdRef.set(update.currentModeId.value)
+                    }
+                    if (!context.ignoreUpdatesUntilPrompt) {
+                        context.deliverSessionUpdate(update, replaying, event._meta)
+                    }
+                }
             }
-            if (targetContext == null) {
-                return
-            }
-
-            if (notification is SessionUpdate.CurrentModeUpdate) {
-                targetContext.activeModeIdRef.set(notification.currentModeId.value)
-            }
-
-            val handler = sessionUpdateHandler
-            if (handler == null || targetContext.ignoreUpdatesUntilPrompt) {
-                return
-            }
-
-            val isReplayDelivery =
-                replayOwnerChatId != null &&
-                replayOwnerChatId == targetContext.chatId
-            targetContext.deliverSessionUpdate(notification, isReplayDelivery, _meta)
         }
     }
 
@@ -603,14 +587,4 @@ internal suspend fun AcpClientService.markChatSessionBroken(chatId: String) {
     context.lifecycleMutex.withLock {
         context.markBroken()
     }
-}
-
-internal sealed interface QueuedSessionUpdate {
-    val completed: CompletableDeferred<Unit>
-
-    data class Notification(
-        val notification: JsonRpcNotification,
-        override val completed: CompletableDeferred<Unit>
-    ) : QueuedSessionUpdate
-    data class Barrier(override val completed: CompletableDeferred<Unit>) : QueuedSessionUpdate
 }

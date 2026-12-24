@@ -17,7 +17,7 @@ dependencies {
     implementation(project(":shared"))
     // Runtime copies are packaged as separate JARs in the root plugin lib directory. The
     // agent-dock.backend-libraries embedded module exposes that classpath to this content module.
-    compileOnly("com.agentclientprotocol:acp:0.34.0") {
+    compileOnly("com.agentclientprotocol:acp:${providers.gradleProperty("acpSdkVersion").get()}") {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
         exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-bom")
         exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-core")

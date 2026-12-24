@@ -61,6 +61,7 @@ internal fun AcpBridge.installServiceCallbacks() {
     }
 }
 
+@OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
 private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate, isReplay: Boolean, meta: JsonElement?) {
     // Replay is capture-only: it is collected into ConversationReplayData and delivered
     // to the UI in one piece by pushConversationReplayLoaded, never as streamed chunks.
@@ -91,7 +92,7 @@ private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate,
                     chatId,
                     sessionId,
                     adapterName,
-                    sessionUpdateMessageIdFromMeta(meta),
+                    update.messageId?.value?.trim()?.takeIf(String::isNotEmpty),
                     update.content
                 )
             }
@@ -137,6 +138,14 @@ private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate,
             }
         }
         else -> {
+            if (update is SessionUpdate.UnknownSessionUpdate && update.sessionUpdateType == steeringUpdateType) {
+                val blocks = update.rawJson["blocks"] as? JsonArray ?: return
+                val event = JsonObject(buildStoredContentChunk("assistant", "steering_prompt",
+                    timestampMillis = System.currentTimeMillis()) + ("blocks" to blocks))
+                recordStoredEvent(chatId, sessionId, adapterName, event, isReplay = false)
+                dispatchContentChunkJson(JsonObject(event + ("chatId" to JsonPrimitive(chatId))).toString())
+                return
+            }
             val usage = extractUsageUpdate(update, meta)
             if (usage != null) {
                 recordUsageUpdate(chatId, sessionId, adapterName, usage.first, usage.second, isReplay)
