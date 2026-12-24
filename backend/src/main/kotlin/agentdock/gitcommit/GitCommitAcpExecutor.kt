@@ -1,6 +1,7 @@
 package agentdock.gitcommit
 
 import com.agentclientprotocol.client.ClientSession
+import com.agentclientprotocol.client.SubagentOperations
 import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.common.Event
@@ -13,6 +14,7 @@ import com.agentclientprotocol.model.ElicitationAction
 import com.agentclientprotocol.model.PermissionOption
 import com.agentclientprotocol.model.RequestPermissionOutcome
 import com.agentclientprotocol.model.RequestPermissionResponse
+import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.SessionUpdate
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.Dispatchers
@@ -70,8 +72,9 @@ internal class GitCommitAcpExecutor(
         try {
             val factory = ClientOperationsFactory { sessionId, _ ->
                 ephemeralSessionId = sessionId.value
-                acpService.bindLiveSessionOwner(commitChatId, sessionId.value)
-                object : ClientSessionOperations {
+                object : ClientSessionOperations, SubagentOperations {
+                    override suspend fun createSubagentOperations(sessionId: SessionId): ClientSessionOperations = this
+
                     override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse =
                         CreateElicitationResponse(ElicitationAction.Cancel)
 
@@ -141,7 +144,6 @@ internal class GitCommitAcpExecutor(
             }
             parsed
         } finally {
-            acpService.bindLiveSessionOwner(commitChatId, null)
             session?.forget()
             val sessionId = ephemeralSessionId
             val projectBasePath = project.basePath

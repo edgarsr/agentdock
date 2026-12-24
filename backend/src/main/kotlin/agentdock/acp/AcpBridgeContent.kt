@@ -101,6 +101,7 @@ internal fun AcpBridge.pushConversationReplayLoaded(chatId: String, data: Conver
     val payload = buildJsonObject {
         put("chatId", chatId)
         put("data", Json.encodeToJsonElement(data))
+        put("subagentStates", Json.encodeToJsonElement(service.subagentStates(chatId)))
     }.toString().jsStringLiteral()
     host.eval(jsCallback("__onConversationReplayLoaded", "JSON.parse($payload)"))
 }
@@ -119,7 +120,7 @@ internal fun AcpBridge.pushContentBlock(chatId: String, role: String, content: C
 }
 
 /** Sends a tool call ([type] `tool_call`) or its update (`tool_call_update`) to the UI. */
-internal fun AcpBridge.pushToolCallChunk(chatId: String, type: String, toolCallId: String, raw: JsonObject, fullOutput: Boolean) {
+internal fun AcpBridge.pushToolCallChunk(chatId: String, type: String, toolCallId: String, raw: JsonObject, fullOutput: Boolean, path: List<String>) {
     val display = compactToolRawJson(raw, fullOutput)
     val json = buildJsonObject {
         put("chatId", chatId)
@@ -130,6 +131,7 @@ internal fun AcpBridge.pushToolCallChunk(chatId: String, type: String, toolCallI
         put("toolTitle", display["title"]?.jsonPrimitive?.contentOrNull ?: "")
         put("toolStatus", display["status"]?.jsonPrimitive?.contentOrNull ?: "")
         put("toolRawJson", display.toString())
+        if (path.isNotEmpty()) put("subagentPath", Json.encodeToJsonElement(path))
     }.toString()
     dispatchContentChunkJson(json)
 }
@@ -347,6 +349,8 @@ internal fun permissionRequestJson(
     agentId?.takeIf(String::isNotBlank)?.let { put("agentId", it) }
     parentChatId?.takeIf(String::isNotBlank)?.let { put("parentChatId", it) }
     put("title", request.title)
+    if (request.subagentPath.isNotEmpty()) put("subagentPath", Json.encodeToJsonElement(request.subagentPath))
+    request.subagentTitle?.takeIf(String::isNotBlank)?.let { put("subagentTitle", it) }
     put("options", buildJsonArray {
         request.options.forEach { opt ->
             add(buildJsonObject {

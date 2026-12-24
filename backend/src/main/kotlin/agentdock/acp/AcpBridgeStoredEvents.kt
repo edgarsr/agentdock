@@ -3,11 +3,11 @@ package agentdock.acp
 import com.agentclientprotocol.model.ContentBlock
 import com.agentclientprotocol.model.SessionUpdate
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import agentdock.history.ConversationAssistantMetadata
 import agentdock.history.ConversationConfigOptionMetadata
+import agentdock.history.HistoryConversationIndexService
 import agentdock.history.HistoryDiffCompactor
 import agentdock.history.AgentDockHistoryService
 
@@ -53,7 +53,9 @@ internal fun AcpBridge.recordStoredEvent(
         val capture = historyReplayCaptures[chatId] ?: return
         if (sessionId.isBlank() || adapterName.isBlank()) return
         val session = getOrCreateReplaySession(capture, sessionId, adapterName)
-        val prompt = getOrCreateReplayPrompt(session)
+        val child = (event["subagentPath"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull
+        val prompt = if (child == null) getOrCreateReplayPrompt(session)
+            else session.subagentPrompts.getOrPut(child) { getOrCreateReplayPrompt(session) }
         val role = event["role"]?.jsonPrimitive?.contentOrNull
         if (role == "assistant" && prompt.assistantMeta == null) {
             prompt.assistantMeta = buildAssistantMetadata(
@@ -94,23 +96,28 @@ private fun AcpBridge.enqueueLateHistoryEvent(
     adapterName: String,
     event: JsonObject
 ) {
-    val queue = lateHistoryEventQueues.computeIfAbsent(chatId) {
-        Channel<LateHistoryEvent>(Channel.UNLIMITED).also { created ->
-            scope.launch(Dispatchers.IO) {
-                for ((eventSessionId, eventAdapterName, storedEvent) in created) {
-                    runCatching {
-                        AgentDockHistoryService.updateLastConversationPromptEvents(
-                            service.project.basePath,
-                            chatId,
-                            eventSessionId,
-                            eventAdapterName
-                        ) { events -> upsertStoredToolEvent(events, storedEvent) }
-                    }
-                }
+    var startWriter = false
+    lateHistoryEventQueues.compute(chatId) { _, pending ->
+        val queue = pending ?: mutableListOf<LateHistoryEvent>().also { startWriter = true }
+        queue.add(LateHistoryEvent(sessionId, adapterName, event))
+        queue
+    }
+    historyRevisions.merge(chatId, 1L, Long::plus)
+    if (startWriter) scope.launch(Dispatchers.IO) { flushLateHistoryEvents(chatId) }
+}
+
+// Drain under the same lock as history reads. An attach can claim an unwritten batch itself.
+internal fun AcpBridge.flushLateHistoryEvents(chatId: String) {
+    synchronized(HistoryConversationIndexService) {
+        val batch = lateHistoryEventQueues.remove(chatId) ?: return
+        batch.groupBy { it.sessionId to it.adapterName }.forEach { (key, updates) ->
+            runCatching {
+                AgentDockHistoryService.updateLastConversationPromptEvents(
+                    service.project.basePath, chatId, key.first, key.second
+                ) { events -> updates.forEach { upsertStoredToolEvent(events, it.event) } }
             }
         }
     }
-    queue.trySend(LateHistoryEvent(sessionId, adapterName, event))
 }
 
 internal fun upsertStoredToolEvent(events: MutableList<JsonObject>, event: JsonObject) {
@@ -191,6 +198,7 @@ private fun mergeStoredToolEvent(events: List<JsonObject>, event: JsonObject): J
         put("toolTitle", mergedTitle)
         put("toolStatus", mergedStatus)
         put("toolRawJson", mergedRawJson)
+        event["subagentPath"]?.let { put("subagentPath", it) }
     }
 }
 

@@ -119,9 +119,12 @@ internal suspend fun AcpBridge.importConversationFromAgent(
         discardHistoryReplayCapture(chatId)
         throw e
     }
-    val capturedConversation = flushHistoryReplayCapture(chatId)
+    val capturedConversation = withChatDelivery(chatId) {
+        flushHistoryReplayCapture(chatId).also {
+            pushConversationReplayLoaded(chatId, it ?: ConversationReplayData())
+        }
+    }
     pushAdapters()
-    pushConversationReplayLoaded(chatId, capturedConversation ?: ConversationReplayData())
     pushStatus(chatId, service.status(chatId).name.lowercase())
     pushSessionId(chatId, service.sessionId(chatId))
     return capturedConversation
@@ -137,6 +140,7 @@ private fun AcpBridge.attachChat(chatId: String, projectPath: String, requestId:
     val cleanRequestId = requestId?.takeIf(String::isNotBlank)
     while (true) {
         val revision = historyRevisions[chatId]
+        if (lateHistoryEventQueues.containsKey(chatId)) flushLateHistoryEvents(chatId)
         val stored = runCatching { AgentDockHistoryService.loadConversationReplay(projectPath, chatId) }.getOrNull()
         val storedJs = "JSON.parse(${adapterJson.encodeToString(stored).jsStringLiteral()})"
         val sent = withChatDelivery(chatId) {
@@ -157,6 +161,7 @@ private fun AcpBridge.attachChat(chatId: String, projectPath: String, requestId:
                 status = lastStatusByChatId[chatId]
                     ?: service.status(chatId).takeUnless { it == AcpClientService.Status.NotStarted }?.name?.lowercase(),
                 sessionId = service.sessionId(chatId),
+                subagentStates = service.subagentStates(chatId),
                 permissions = (ownPermissions + delegatedPermissions).map {
                     permissionRequestJson(
                         it,

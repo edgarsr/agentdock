@@ -46,6 +46,7 @@ internal fun conversationWasContinuedElsewhere(
         for ((_, events) in prompts) {
             val text = normalize(
                 events.asSequence()
+                    .filterNot { "subagentPath" in it }
                     .filter { (it["role"] as? JsonPrimitive)?.content == "assistant" }
                     .filter { (it["type"] as? JsonPrimitive)?.content == "text" }
                     .mapNotNull { (it["text"] as? JsonPrimitive)?.content }

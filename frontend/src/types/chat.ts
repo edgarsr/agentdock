@@ -36,6 +36,48 @@ export interface ElicitationAnswerBlock { type: 'elicitation_answer'; text: stri
 // A stored prompt's image has an empty `data` and is served by `storedImageUrl(storedImage)`.
 export interface ImageBlock { type: 'image'; data: string; mimeType: string; isInline?: boolean; storedImage?: string; }
 export interface HtmlBlock { type: 'html'; path: string; }
+export interface SubagentPatch {
+  title?: string | null;
+  description?: string | null;
+  state?: { state: string; stopReason?: string; error?: { message?: string } } | null;
+  capabilities?: { cancel?: object | null } | null;
+}
+
+export interface SubagentSnapshot extends SubagentPatch {
+  subagentPath: string[];
+  canCancel: boolean;
+}
+
+export interface AcpSubagentBlock extends SubagentSnapshot {
+  type: 'subagent';
+  chatId: string;
+  messages: Message[];
+}
+
+type SessionContent = TextBlock | ImageBlock | AudioBlock;
+
+export interface SessionMessage {
+  sessionUpdate: 'session_message' | 'session_message_chunk';
+  messageId: string;
+  senderSessionId?: string | null;
+  recipientSessionId?: string | null;
+  content?: SessionContent[] | SessionContent | null;
+}
+
+export interface SessionMessageBlock {
+  type: 'session_message';
+  sourceSessionId: string;
+  message: SessionMessage;
+  blocks: SessionContent[];
+}
+
+interface SubagentFields {
+  subagentPath?: string[];
+  subagent?: SubagentPatch;
+  sourceSessionId?: string;
+  sessionMessage?: SessionMessage;
+}
+
 export interface AgentCallBlock {
   type: 'agent_call';
   targetChatId: string;
@@ -81,7 +123,7 @@ export interface PlanEntry {
 
 export interface PlanBlock { type: 'plan'; entries: PlanEntry[]; isReplay?: boolean; }
 
-export type RichContentBlock = TextBlock | ElicitationAnswerBlock | SteeringPromptBlock | ImageBlock | HtmlBlock | AgentCallBlock | AudioBlock | VideoBlock | FileBlock | CodeReferenceBlock | QuoteBlock | ExploringBlock | ToolCallBlock | PlanBlock;
+export type RichContentBlock = TextBlock | ElicitationAnswerBlock | SteeringPromptBlock | ImageBlock | HtmlBlock | AcpSubagentBlock | SessionMessageBlock | AgentCallBlock | AudioBlock | VideoBlock | FileBlock | CodeReferenceBlock | QuoteBlock | ExploringBlock | ToolCallBlock | PlanBlock;
 
 export interface MessageConfigOption {
   id: string;
@@ -219,6 +261,8 @@ export function isAgentRunnable(agent: AgentOption): boolean {
 }
 
 export interface PermissionRequest {
+  subagentPath?: string[];
+  subagentTitle?: string;
   requestId: string;
   chatId?: string;
   agentId?: string;
@@ -348,10 +392,10 @@ export interface HistorySessionMeta {
   connectedChatIds?: string[];
 }
 
-export interface ContentChunk {
+export interface ContentChunk extends SubagentFields {
   chatId: string;
   role: 'user' | 'assistant';
-  type: 'text' | 'elicitation_answer' | 'steering_prompt' | 'thinking' | 'image' | 'html' | 'agent_call' | 'audio' | 'video' | 'file' | 'code_ref' | 'quote' | 'tool_call' | 'tool_call_update' | 'plan' | 'prompt_done';
+  type: 'text' | 'elicitation_answer' | 'steering_prompt' | 'thinking' | 'image' | 'html' | 'agent_call' | 'audio' | 'video' | 'file' | 'code_ref' | 'quote' | 'tool_call' | 'tool_call_update' | 'plan' | 'prompt_done' | 'subagent' | 'session_message';
   text?: string;
   answers?: ElicitationAnswer[];
   blocks?: RichContentBlock[];
@@ -387,7 +431,7 @@ export interface ContentChunk {
   contextWindowSize?: number;
 }
 
-export interface ReplayContentBlock {
+export interface ReplayContentBlock extends SubagentFields {
   role?: 'user' | 'assistant';
   type?: string;
   text?: string;
@@ -443,12 +487,14 @@ export interface ConversationReplayData {
 }
 
 export interface ConversationReplayLoadedPayload {
+  subagentStates?: SubagentSnapshot[];
   chatId: string;
   data: ConversationReplayData;
 }
 
 /** A chat as the backend knows it, sent to a UI taking it over; its later events follow as usual. */
 export interface ChatAttachedPayload {
+  subagentStates?: SubagentSnapshot[];
   chatId: string;
   requestId?: string | null;
   data?: ConversationReplayData | null;
@@ -724,6 +770,7 @@ declare global {
       requestId: string
     ) => void;
     __steerPrompt?: (conversationId: string, message: string, requestId?: string) => void;
+    __cancelSubagent?: (chatId: string, path: string[]) => void;
     __cancelPrompt?: (conversationId: string, requestId?: string) => void;
     __stopAgent?: (conversationId: string) => void;
     __downloadAgent?: (adapterId: string) => void;

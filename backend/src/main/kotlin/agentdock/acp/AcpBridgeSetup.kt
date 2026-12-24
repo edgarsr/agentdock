@@ -45,8 +45,9 @@ internal fun AcpBridge.installServiceCallbacks() {
         pushAdapters()
         pushSessionConfigOptions(chatId, metadata, applyCurrentValues)
     }
-    service.setOnSessionUpdate { chatId: String, update: SessionUpdate, isReplay: Boolean, meta: JsonElement? ->
+    service.setOnSessionUpdate { chatId: String, update: SessionUpdate, isReplay: Boolean, meta: JsonElement?, path ->
         if (isReplay && suppressReplayForChatIds.contains(chatId)) {
+            if (path.isNotEmpty()) return@setOnSessionUpdate
             replayFreshnessProbes[chatId]?.let { probe ->
                 when (update) {
                     is SessionUpdate.UserMessageChunk -> probe.closeMessage()
@@ -57,12 +58,16 @@ internal fun AcpBridge.installServiceCallbacks() {
             }
             return@setOnSessionUpdate
         }
-        withChatDelivery(chatId) { handleSessionUpdate(chatId, update, isReplay, meta) }
+        withChatDelivery(chatId) {
+            // A child can start live delivery before its parent's import has reached the UI.
+            val capturing = (path.isNotEmpty() || update.isSubagentEvent()) && historyReplayCaptures.containsKey(chatId)
+            handleSessionUpdate(chatId, update, isReplay || capturing, meta, path)
+        }
     }
 }
 
 @OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
-private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate, isReplay: Boolean, meta: JsonElement?) {
+private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate, isReplay: Boolean, meta: JsonElement?, path: List<String>) {
     // Replay is capture-only: it is collected into ConversationReplayData and delivered
     // to the UI in one piece by pushConversationReplayLoaded, never as streamed chunks.
     val sessionId = if (isReplay) {
@@ -74,6 +79,12 @@ private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate,
         historyReplayCaptures[chatId]?.currentAdapterName.orEmpty()
     } else {
         service.activeAdapterName(chatId).orEmpty()
+    }
+    if (update.isSubagentEvent() ||
+        (path.isNotEmpty() && update !is SessionUpdate.ToolCall && update !is SessionUpdate.ToolCallUpdate)
+    ) {
+        handleSubagentEvent(chatId, sessionId, adapterName, path, update, isReplay)
+        return
     }
     val hasAssistantOutput = when (update) {
         is SessionUpdate.AgentMessageChunk -> contentBlockHasVisibleOutput(update.content)
@@ -124,16 +135,16 @@ private fun AcpBridge.handleSessionUpdate(chatId: String, update: SessionUpdate,
         is SessionUpdate.ToolCall -> {
             if (!isReplay) ensureChangesStateForLiveDiffs(chatId, update.content)
             val json = try { Json.encodeToJsonElement(update).jsonObject } catch (_: Exception) { JsonObject(emptyMap()) }
-            handleToolCall(chatId, sessionId, adapterName, update.toolCallId.value, json, isUpdate = false, isReplay)
-            if (!isReplay && json["status"]?.jsonPrimitive?.contentOrNull == "completed") {
+            handleToolCall(chatId, sessionId, adapterName, update.toolCallId.value, json, isUpdate = false, isReplay, path)
+            if (path.isEmpty() && !isReplay && json["status"]?.jsonPrimitive?.contentOrNull == "completed") {
                 flushPendingHtmlPreviews(chatId)
             }
         }
         is SessionUpdate.ToolCallUpdate -> {
             if (!isReplay) ensureChangesStateForLiveDiffs(chatId, update.content)
             val json = try { Json.encodeToJsonElement(update).jsonObject } catch (_: Exception) { JsonObject(emptyMap()) }
-            handleToolCall(chatId, sessionId, adapterName, update.toolCallId.value, json, isUpdate = true, isReplay)
-            if (!isReplay && json["status"]?.jsonPrimitive?.contentOrNull == "completed") {
+            handleToolCall(chatId, sessionId, adapterName, update.toolCallId.value, json, isUpdate = true, isReplay, path)
+            if (path.isEmpty() && !isReplay && json["status"]?.jsonPrimitive?.contentOrNull == "completed") {
                 flushPendingHtmlPreviews(chatId)
             }
         }
@@ -178,12 +189,15 @@ private fun AcpBridge.handleToolCall(
     chatId: String,
     sessionId: String,
     adapterName: String,
-    toolCallId: String,
+    localId: String,
     raw: JsonObject,
     isUpdate: Boolean,
-    isReplay: Boolean
+    isReplay: Boolean,
+    path: List<String>
 ) {
+    val toolCallId = scopedToolId(path, localId)
     var json = convertBrokenOtherPatchToolCallJson(raw)
+    if (localId != toolCallId) json = JsonObject(json + ("toolCallId" to JsonPrimitive(toolCallId)))
     val todoToolCallKey = todoToolCallKey(chatId, sessionId, toolCallId)
     val hasFullOutputKind = hasFullOutputToolKind(json)
     if (hasFullOutputKind) fullOutputToolCallKeys.add(todoToolCallKey)
@@ -199,19 +213,19 @@ private fun AcpBridge.handleToolCall(
     }
     val shouldEmitTodoPlan = todoPlanEntries != null && emittedTodoPlanKeys.add(todoToolCallKey)
     if (shouldEmitTodoPlan) {
-        recordStoredEvent(chatId, sessionId, adapterName, buildStoredPlanChunk(todoPlanEntries), isReplay)
+        recordStoredEvent(chatId, sessionId, adapterName, buildStoredPlanChunk(todoPlanEntries).inSubagent(path), isReplay)
     } else if (!isTodoWrite) {
         val chunk = if (isUpdate) buildStoredToolCallUpdateChunk(toolCallId, json, fullOutput) else buildStoredToolCallChunk(json)
-        recordStoredEvent(chatId, sessionId, adapterName, chunk, isReplay)
+        recordStoredEvent(chatId, sessionId, adapterName, chunk.inSubagent(path), isReplay)
     }
     if (!isReplay) {
         if (!isTodoWrite || shouldEmitTodoPlan) {
             markLivePromptVisibleAssistantOutput(chatId)
         }
         if (shouldEmitTodoPlan) {
-            pushPlanChunk(chatId, todoPlanEntries)
+            dispatchScopedChunk(chatId, buildStoredPlanChunk(todoPlanEntries).inSubagent(path))
         } else if (!isTodoWrite) {
-            pushToolCallChunk(chatId, if (isUpdate) "tool_call_update" else "tool_call", toolCallId, json, fullOutput)
+            pushToolCallChunk(chatId, if (isUpdate) "tool_call_update" else "tool_call", toolCallId, json, fullOutput, path)
         }
     }
 }

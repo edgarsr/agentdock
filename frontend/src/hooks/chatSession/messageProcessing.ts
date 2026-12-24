@@ -1,6 +1,9 @@
 import {
   Message,
   RichContentBlock,
+  AcpSubagentBlock,
+  SubagentSnapshot,
+  SessionMessageBlock,
   TextBlock,
   ExploringBlock,
   ToolCallBlock,
@@ -82,7 +85,145 @@ function applyPromptDone(messages: Message[], chunk: ContentChunk): Message[] {
   return messages;
 }
 
-function applyOneChunk(messages: Message[], chunk: ContentChunk): Message[] {
+// A child can keep working after the parent's prompt ends. Patch its original block.
+function applySessionEvent(messages: Message[], chunk: ContentChunk, depth: number, restore = false): Message[] {
+  const path = chunk.subagentPath ?? [];
+  const child = depth < path.length;
+  const incoming = chunk.sessionMessage;
+  let index = messages.length - 1;
+  let position = -1;
+  for (; index >= 0; index--) {
+    position = messages[index].contentBlocks?.findIndex(b => child
+      ? b.type === 'subagent' && b.subagentPath[depth] === path[depth]
+      : b.type === 'session_message' && b.message.messageId === incoming?.messageId
+        && b.sourceSessionId === chunk.sourceSessionId) ?? -1;
+    if (position >= 0) break;
+  }
+  if (restore && position < 0) return messages;
+  if (position < 0 && child && depth + 1 === path.length && chunk.type === 'subagent') {
+    const patch = chunk.subagent ?? {};
+    if (!patch.title && !patch.description && patch.state?.state === 'idle') return messages;
+  }
+  const next = [...messages];
+  if (index < 0) {
+    if (next[next.length - 1]?.role !== 'assistant') {
+      next.push({ id: nextMessageId('assistant'), role: 'assistant', content: '' });
+    }
+    index = next.length - 1;
+  }
+  const blocks = getBlocks(next[index]);
+  if (position < 0) {
+    closeStreamingExploring(blocks);
+    position = blocks.length;
+  }
+  if (child) {
+    const current = blocks[position];
+    const block: AcpSubagentBlock = current?.type === 'subagent' ? { ...current } : {
+      type: 'subagent', chatId: chunk.chatId, subagentPath: path.slice(0, depth + 1), messages: [], canCancel: false,
+    };
+    if (chunk.chatId) block.chatId = chunk.chatId;
+    if (depth + 1 === path.length && chunk.type === 'subagent') {
+      const patch = chunk.subagent ?? {};
+      if ('title' in patch) block.title = patch.title;
+      if ('description' in patch) block.description = patch.description;
+      if ('state' in patch) {
+        const state = patch.state;
+        block.state = chunk.isReplay && state?.state !== 'idle' ? null : state;
+        if (state?.state === 'idle') block.messages = settleSubagentMessages(block.messages, false);
+      }
+      if ('capabilities' in patch) block.canCancel = !chunk.isReplay && !!patch.capabilities?.cancel;
+    } else {
+      block.messages = restore
+        ? applySessionEvent(block.messages, chunk, depth + 1, true)
+        : applyOneChunk(block.messages, chunk, depth + 1);
+    }
+    blocks[position] = block;
+  } else if (incoming) {
+    const old = blocks[position];
+    const previous = old?.type === 'session_message' ? old : undefined;
+    const { content, ...fields } = incoming;
+    let parts: SessionMessageBlock['blocks'] = previous?.blocks ?? [];
+    if (Array.isArray(content)) parts = content;
+    else if (content === null) parts = [];
+    else if (content) {
+      const last = parts[parts.length - 1];
+      parts = last?.type === 'text' && content.type === 'text'
+        ? [...parts.slice(0, -1), { type: 'text', text: last.text + content.text }]
+        : [...parts, content];
+    }
+    blocks[position] = {
+      type: 'session_message', sourceSessionId: chunk.sourceSessionId ?? '',
+      message: { ...previous?.message, ...fields }, blocks: parts,
+    };
+  }
+  next[index] = setBlocks(next[index], blocks);
+  return next;
+}
+
+function settleSubagentMessages(messages: Message[], disconnectNested: boolean): Message[] {
+  let messagesChanged = false;
+  const next = messages.map((message) => {
+    if (message.role !== 'assistant' || !message.contentBlocks?.length) return message;
+    let blocksChanged = false;
+    let blocks = message.contentBlocks.map((block) => {
+      if (block.type === 'exploring' && block.isStreaming) {
+        blocksChanged = true;
+        return { ...block, isStreaming: false };
+      }
+      if (block.type === 'subagent' && disconnectNested) {
+        const nextState = block.state?.state === 'idle' ? block.state : null;
+        const nested = settleSubagentMessages(block.messages, true);
+        if (block.canCancel || nextState !== block.state || nested !== block.messages) {
+          blocksChanged = true;
+          return { ...block, canCancel: false, state: nextState, messages: nested };
+        }
+      }
+      return block;
+    });
+    const failed = failPendingToolStatuses(blocks);
+    if (failed !== blocks) {
+      blocks = failed!;
+      blocksChanged = true;
+    }
+    if (!blocksChanged) return message;
+    messagesChanged = true;
+    return { ...message, contentBlocks: blocks };
+  });
+  return messagesChanged ? next : messages;
+}
+
+export function disconnectSubagents(messages: Message[]): Message[] {
+  let changed = false;
+  const next = messages.map((message) => {
+    if (!message.contentBlocks?.some((b) => b.type === 'subagent')) return message;
+    let blocksChanged = false;
+    const contentBlocks = message.contentBlocks.map((block) => {
+      if (block.type !== 'subagent') return block;
+      const nextState = block.state?.state === 'idle' ? block.state : null;
+      const nested = settleSubagentMessages(block.messages, true);
+      if (!block.canCancel && nextState === block.state && nested === block.messages) return block;
+      blocksChanged = true;
+      return { ...block, canCancel: false, state: nextState, messages: nested };
+    });
+    if (!blocksChanged) return message;
+    changed = true;
+    return { ...message, contentBlocks };
+  });
+  return changed ? next : messages;
+}
+
+export function restoreSubagents(messages: Message[], chatId: string, states?: SubagentSnapshot[]): Message[] {
+  return (states ?? []).reduce((result, state) => applySessionEvent(result, {
+    type: 'subagent', role: 'assistant', chatId, subagentPath: state.subagentPath,
+    subagent: { ...state, capabilities: state.canCancel ? { cancel: {} } : null },
+  }, 0, true), messages);
+}
+
+function applyOneChunk(messages: Message[], chunk: ContentChunk, depth = 0): Message[] {
+  if (depth < (chunk.subagentPath?.length ?? 0) || (depth > 0 && chunk.sessionMessage)) {
+    return applySessionEvent(messages, chunk, depth);
+  }
+  if (chunk.sessionMessage) return messages;
   if (chunk.type === 'prompt_done') {
     return applyPromptDone(messages, chunk);
   }

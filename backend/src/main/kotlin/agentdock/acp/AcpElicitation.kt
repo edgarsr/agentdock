@@ -2,8 +2,10 @@
 
 package agentdock.acp
 
+import com.agentclientprotocol.client.baseClientSession
 import com.agentclientprotocol.model.*
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import java.net.URI
@@ -18,7 +20,9 @@ internal data class ElicitationRequestPayload(
     val agentName: String,
     val message: String,
     val requestedSchema: ElicitationSchema,
-    val toolCallId: String? = null
+    val toolCallId: String? = null,
+    val subagentPath: List<String> = emptyList(),
+    val subagentTitle: String? = null
 )
 
 @Serializable
@@ -41,14 +45,13 @@ internal fun AcpClientService.pendingElicitationRequests(chatId: String): List<E
 }
 
 internal suspend fun AcpClientService.createElicitation(
-    sessionId: String,
+    context: AcpClientService.AgentContext,
+    connection: Any,
+    path: List<String>,
     request: CreateElicitationRequest
 ): CreateElicitationResponse {
     val form = request.mode as? ElicitationMode.Form
         ?: return CreateElicitationResponse(ElicitationAction.Cancel)
-    val context = synchronized(liveOwnerBySessionId) {
-        liveOwnerBySessionId[sessionId]?.let(sessions::get)
-    } ?: return CreateElicitationResponse(ElicitationAction.Cancel)
     val adapterId = context.activeAdapterNameRef.get().orEmpty()
     val pending = PendingElicitation(
         ElicitationRequestPayload(
@@ -57,11 +60,13 @@ internal suspend fun AcpClientService.createElicitation(
             agentName = runCatching { AcpAdapterConfig.getAdapterInfo(adapterId).name }.getOrDefault(adapterId),
             message = request.message,
             requestedSchema = form.requestedSchema,
-            toolCallId = (request.scope as? ElicitationScope.Session)?.toolCallId?.value
+            toolCallId = (request.scope as? ElicitationScope.Session)?.toolCallId?.value?.let { scopedToolId(path, it) },
+            subagentPath = path,
+            subagentTitle = subagentTitle(context.chatId, path, runCatching { currentCoroutineContext().baseClientSession }.getOrNull())
         )
     )
     synchronized(context.pendingElicitations) {
-        if (context.sessionIdRef.get() != sessionId || context.session == null || context.ignoreUpdatesUntilPrompt) {
+        if (context.connection !== connection || (path.isEmpty() && (context.session == null || context.ignoreUpdatesUntilPrompt))) {
             return CreateElicitationResponse(ElicitationAction.Cancel)
         }
         context.pendingElicitations[pending.request.requestId] = pending

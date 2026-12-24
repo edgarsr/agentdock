@@ -64,12 +64,14 @@ internal object HistoryImageStore {
                 prompt.copy(
                     blocks = storeBlockImages(prompt.blocks),
                     events = prompt.events.map { event ->
-                        // A message the user added to the running turn keeps the blocks the composer sent.
-                        val steeringBlocks = (event["blocks"] as? JsonArray)?.takeIf { type(event) == "steering_prompt" }
-                        if (steeringBlocks != null) {
-                            JsonObject(event + ("blocks" to JsonArray(storeBlockImages(steeringBlocks.filterIsInstance<JsonObject>()))))
-                        } else {
-                            storeToolCallImages(event, ::storeImage)
+                        when (type(event)) {
+                            // A message the user added to the running turn keeps the blocks the composer sent.
+                            "steering_prompt" -> (event["blocks"] as? JsonArray)?.let { blocks ->
+                                JsonObject(event + ("blocks" to JsonArray(storeBlockImages(blocks.filterIsInstance<JsonObject>()))))
+                            } ?: event
+                            "image" -> storeImage(event)
+                            "session_message" -> storeSessionMessageImages(event, ::storeImage)
+                            else -> storeToolCallImages(event, ::storeImage)
                         }
                     }
                 )
@@ -158,6 +160,20 @@ internal object HistoryImageStore {
         val mimeType = imageMimeTypes[name.substringAfterLast('.', "").lowercase()] ?: return null
         val file = File(HistoryStorage.conversationImagesDir(projectPath, conversationId), name)
         return if (file.isFile) file.readBytes() to mimeType else null
+    }
+
+    private fun storeSessionMessageImages(event: JsonObject, storeImage: (JsonObject) -> JsonObject): JsonObject {
+        val message = event["sessionMessage"] as? JsonObject ?: return event
+        val storedContent = when (val content = message["content"]) {
+            is JsonArray -> JsonArray(content.map { item ->
+                val block = item as? JsonObject
+                if (block != null && type(block) == "image") storeImage(block) else item
+            })
+            is JsonObject -> if (type(content) == "image") storeImage(content) else content
+            else -> return event
+        }
+        if (storedContent == message["content"]) return event
+        return JsonObject(event + ("sessionMessage" to JsonObject(message + ("content" to storedContent))))
     }
 
     private fun storeToolCallImages(event: JsonObject, storeImage: (JsonObject) -> JsonObject): JsonObject {

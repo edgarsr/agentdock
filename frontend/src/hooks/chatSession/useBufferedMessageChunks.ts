@@ -1,26 +1,41 @@
-import { Dispatch, SetStateAction, useCallback, useRef } from 'react';
+import { Dispatch, MutableRefObject, SetStateAction, useCallback, useRef } from 'react';
 import { ContentChunk, Message } from '../../types/chat';
 import { applyChunks, closeAllStreamingThinking } from './messageProcessing';
 
 type UseBufferedMessageChunksArgs = {
   setHistoryMessages?: Dispatch<SetStateAction<Message[]>>;
   setLiveMessages: Dispatch<SetStateAction<Message[]>>;
+  hasLiveMessagesRef?: MutableRefObject<boolean>;
 };
 
 export function useBufferedMessageChunks({
   setHistoryMessages,
   setLiveMessages,
+  hasLiveMessagesRef,
 }: UseBufferedMessageChunksArgs) {
+  const storedChildren = useRef(new Set<string>());
   const chunkBufferRef = useRef<ContentChunk[]>([]);
   const flushScheduledRef = useRef(false);
 
   const applyBufferedChunks = useCallback((reason: string) => {
-    const chunks = chunkBufferRef.current;
+    let chunks = chunkBufferRef.current;
     chunkBufferRef.current = [];
     if (chunks.length === 0 && reason !== 'status-ready') return;
 
-    // Buffered chunks are always live agent output; stored conversations are applied
-    // to history messages in one piece when the replay payload arrives.
+    if (setHistoryMessages) {
+      const belongsToHistory = (chunk: ContentChunk) => {
+        if (chunk.subagentPath?.length && storedChildren.current.has(chunk.subagentPath[0])) return true;
+        return !hasLiveMessagesRef?.current && Boolean(chunk.subagentPath?.length);
+      };
+      const earlier = chunks.filter(belongsToHistory);
+      if (earlier.length) {
+        for (const chunk of earlier) {
+          if (chunk.subagentPath?.length) storedChildren.current.add(chunk.subagentPath[0]);
+        }
+        setHistoryMessages(prev => applyChunks(prev, earlier));
+        chunks = chunks.filter(chunk => !belongsToHistory(chunk));
+      }
+    }
     if (reason === 'status-ready' && setHistoryMessages) {
       setHistoryMessages(closeAllStreamingThinking);
     }
@@ -29,7 +44,7 @@ export function useBufferedMessageChunks({
       const result = chunks.length > 0 ? applyChunks(prev, chunks) : prev;
       return reason === 'status-ready' ? closeAllStreamingThinking(result) : result;
     });
-  }, [setHistoryMessages, setLiveMessages]);
+  }, [setHistoryMessages, setLiveMessages, hasLiveMessagesRef]);
 
   const flushChunks = useCallback(() => {
     flushScheduledRef.current = false;
@@ -54,6 +69,7 @@ export function useBufferedMessageChunks({
   }, []);
 
   return {
+    storedChildren,
     applyBufferedChunks,
     enqueueChunk,
     clearBufferedChunks,

@@ -138,6 +138,7 @@ internal fun AcpBridge.flushLivePromptCapture(
         contextWindowSize = snapshot.contextWindowSize
     )
 
+    if (lateHistoryEventQueues.containsKey(chatId)) flushLateHistoryEvents(chatId)
     AgentDockHistoryService.appendConversationPrompt(
         projectPath = snapshot.projectPath,
         conversationId = snapshot.conversationId,

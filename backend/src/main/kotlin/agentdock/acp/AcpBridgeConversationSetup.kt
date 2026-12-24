@@ -1,6 +1,7 @@
 package agentdock.acp
 
 import agentdock.history.HistoryBridge
+import agentdock.history.HistoryConversationIndexService
 import com.agentclientprotocol.model.ContentBlock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -410,6 +411,21 @@ internal fun AcpBridge.installConversationQueries() {
         }
     }
 
+    host.register("cancelSubagent") { payload ->
+        val data = runCatching { Json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@register
+        val chatId = (data["chatId"] as? JsonPrimitive)?.contentOrNull ?: return@register
+        val path = runCatching { Json.decodeFromJsonElement<List<String>>(data.getValue("path")) }.getOrNull() ?: return@register
+        scope.launch {
+            try {
+                service.cancelSubagent(chatId, path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A failed child cancellation must leave the parent and sibling sessions running.
+            }
+        }
+    }
+
     host.register("cancelPrompt") { payload ->
         val parsed = parseCancelPayload(payload)
         val chatId = parsed.chatId.orEmpty()
@@ -465,7 +481,7 @@ internal fun AcpBridge.installConversationQueries() {
             scope.launch(Dispatchers.Default) {
                 val error = withChatDelivery(response.chatId) {
                     service.respondToElicitation(response) { request, content ->
-                        val event = buildElicitationAnswerEvent(request, content)
+                        val event = buildElicitationAnswerEvent(request, content).inSubagent(request.subagentPath)
                         recordStoredEvent(
                             response.chatId, service.sessionId(response.chatId).orEmpty(),
                             service.activeAdapterName(response.chatId).orEmpty(),
@@ -496,8 +512,8 @@ internal suspend fun AcpBridge.stopConversation(chatId: String, awaitPrompt: Boo
     recentDelegationsByKey.keys.removeIf { it.first == chatId || it.second == chatId }
     awaitingBackgroundOutput.remove(chatId)
     livePromptCaptures.remove(chatId)
-    lateHistoryEventQueues.remove(chatId)?.close()
     historyReplayCaptures.remove(chatId)
+    synchronized(HistoryConversationIndexService) { lateHistoryEventQueues.remove(chatId) }
     forgetToolCallKeys(chatId)
     lastStatusByChatId.remove(chatId)
     historyRevisions.remove(chatId)

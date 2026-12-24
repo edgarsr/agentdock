@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useId, type MouseEvent } from 'react';
 import type { ImageBlock, Message, RichContentBlock, TextBlock } from '../../types/chat';
 import { MarkdownMessage, markdownImages } from './MarkdownMessage';
 import { ContentBlockRenderer } from './blocks/ContentBlockRenderer';
+import { AcpSubAgentBlock } from './blocks/AcpSubAgentBlock';
 import { AgentCallBlock } from './blocks/AgentCallBlock';
 import { steeringPromptMessage, userMessageImages, userMessageTexts } from './UserMessage';
 import { WorkingBlock, groupAssistantBlocks, isWorkBlock, workingBlockImages } from './blocks/WorkingBlock';
@@ -15,6 +16,7 @@ interface AssistantMessageProps {
   message: Message;
   onImageClick: (src: string) => void;
   hasFollowingMessage: boolean;
+  agentId?: string;
   agentIconPath?: string;
   isActivePrompt?: boolean;
   onForkFromMessage?: (messageId: string) => void;
@@ -84,6 +86,7 @@ export const AssistantMessage = memo(({
   message,
   onImageClick,
   hasFollowingMessage,
+  agentId,
   agentIconPath,
   isActivePrompt = false,
   onForkFromMessage,
@@ -128,17 +131,21 @@ export const AssistantMessage = memo(({
 
   const renderContent = () => {
     if (message.contentBlocks && message.contentBlocks.length > 0) {
+      const resolvedAgentId = message.agentId ?? agentId;
       const groupedBlocks = groupAssistantBlocks(message.contentBlocks);
       return (
         <div className="flex flex-col gap-2 [&>.markdown-body]:my-0">
           {groupedBlocks.map((group, groupIdx) => group.work ? (
             <WorkingBlock key={group.key} blocks={group.work} isOpen={isActivePrompt && groupIdx === groupedBlocks.length - 1}
               isActivePrompt={isActivePrompt} onImageClick={onImageClick} />
+          ) : group.block.type === 'subagent' ? (
+            <AcpSubAgentBlock key={group.key} block={group.block} agentId={resolvedAgentId} onImageClick={onImageClick}
+              AssistantMessageComponent={AssistantMessage} />
           ) : group.block.type === 'agent_call' ? (
             <AgentCallBlock key={group.key} block={group.block} onImageClick={onImageClick}
               isParentActivePrompt={isActivePrompt} AssistantMessageComponent={AssistantMessage} />
           ) : (
-            <ContentBlockRenderer key={group.key} block={group.block} onImageClick={onImageClick}
+            <ContentBlockRenderer key={group.key} block={group.block} senderAgentId={resolvedAgentId} onImageClick={onImageClick}
               streaming={isActivePrompt && groupIdx === groupedBlocks.length - 1} forceExpanded={forceExpanded} />
           ))}
         </div>

@@ -47,6 +47,9 @@ internal object BridgeScripts {
             window.__steerPrompt = function(chatId, message, requestId) {
                 invoke('steerPrompt', JSON.stringify({ requestId: (requestId || ''), chatId: chatId, text: message }));
             };
+            window.__cancelSubagent = function(chatId, path) {
+                invoke('cancelSubagent', JSON.stringify({ chatId: chatId, path: path }));
+            };
             window.__cancelPrompt = function(chatId, requestId) {
                 invoke('cancelPrompt', JSON.stringify({ requestId: (requestId || ''), chatId: chatId }));
             };

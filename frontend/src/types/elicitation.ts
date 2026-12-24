@@ -35,6 +35,8 @@ export interface ElicitationSchema {
 }
 
 export interface ElicitationRequest {
+  subagentPath?: string[];
+  subagentTitle?: string | null;
   requestId: string;
   chatId: string;
   agentName: string;

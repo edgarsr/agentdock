@@ -11,9 +11,9 @@ import {
   RichContentBlock
 } from '../types/chat';
 import {ACPBridge} from '../utils/bridge';
-import {buildLivePromptMessages, buildReplayMessages} from '../utils/replay';
+import {buildChatSnapshot} from '../utils/replay';
 import {ChatWorkspaceState, uiWorkspace} from '../utils/uiWorkspace';
-import {lastAssistantMessageHasMeta} from './chatSession/messageProcessing';
+import {lastAssistantMessageHasMeta, disconnectSubagents} from './chatSession/messageProcessing';
 import {
   nextMessageId,
   normalizeOutgoingBlocks,
@@ -42,6 +42,10 @@ const EMPTY_ADAPTER_NAMES: string[] = [];
 // The backend always reports a terminal status for a session start within its own
 // start timeout, so a deferred prompt that outlives it will never be sent.
 const PENDING_PROMPT_READY_TIMEOUT_MS = 375_000;
+
+function keepChildPermissions(requests: PermissionRequest[]) {
+  return requests.filter(request => request.subagentPath?.length);
+}
 
 function loadApprovalMode(): ApprovalMode {
   return ACPBridge.getGlobalSettingsSnapshot()?.settings?.approvalMode === 'auto' ? 'auto' : 'ask';
@@ -99,6 +103,8 @@ export function useChatSession({
   const [restoredState] = useState(() => (restored ? uiWorkspace.restoredChatState(conversationId) : undefined));
   const [historyMessages, setHistoryMessages] = useState<Message[]>(initialMessages);
   const [liveMessages, setLiveMessages] = useState<Message[]>([]);
+  const hasLiveMessagesRef = useRef(false);
+  hasLiveMessagesRef.current = liveMessages.length > 0;
   const [inputValue, setInputValue] = useState(restoredState?.inputValue ?? '');
   const [scheduleEnabled, setScheduleEnabled] = useState(restoredState?.scheduleEnabled ?? false);
   const [scheduledAt, setScheduledAt] = useState<number | undefined>(restoredState?.scheduledAt);
@@ -148,10 +154,11 @@ export function useChatSession({
 
   const {
     applyBufferedChunks,
+    storedChildren,
     enqueueChunk,
     clearBufferedChunks,
     markFlushUnscheduled,
-  } = useBufferedMessageChunks({ setHistoryMessages, setLiveMessages });
+  } = useBufferedMessageChunks({ setHistoryMessages, setLiveMessages, hasLiveMessagesRef });
 
   const setApprovalMode = useCallback((mode: ApprovalMode) => {
     setApprovalModeState(mode);
@@ -160,7 +167,7 @@ export function useChatSession({
 
   const finishActivePromptAfterError = useCallback(() => {
     pendingPromptRef.current = null;
-    setPermissionQueue([]);
+    setPermissionQueue(keepChildPermissions);
     setIsSending(false);
 
     setLiveMessages((prev) => {
@@ -267,7 +274,7 @@ export function useChatSession({
     const text = message.startsWith('[Error:') ? message : `[Error: ${message}]`;
     const startedAt = startTimeRef.current ?? Date.now();
     pendingPromptRef.current = null;
-    setPermissionQueue([]);
+    setPermissionQueue(keepChildPermissions);
     setStatus('error');
     setIsSending(false);
     markFlushUnscheduled();
@@ -426,7 +433,7 @@ export function useChatSession({
       const chunk = e.detail.chunk;
       if (chunk.chatId !== conversationId) return;
       enqueueChunk(chunk);
-      if (chunk.role === 'user') {
+      if (chunk.role === 'user' && !chunk.subagentPath?.length) {
         markFlushUnscheduled();
         applyBufferedChunks('user-chunk');
       } else if (chunk.type === 'prompt_done') {
@@ -439,7 +446,9 @@ export function useChatSession({
       const payload = e.detail.payload;
       if (payload.chatId !== conversationId) return;
       clearBufferedChunks();
-      setHistoryMessages(buildReplayMessages(payload.data));
+      const snapshot = buildChatSnapshot(payload);
+      storedChildren.current = snapshot.storedChildren;
+      setHistoryMessages(snapshot.stored);
       setIsHistoryReplaying(false);
     });
 
@@ -448,9 +457,11 @@ export function useChatSession({
       const payload = e.detail.payload;
       if (payload.chatId !== conversationId || payload.requestId) return;
       clearBufferedChunks();
-      if (payload.data) setHistoryMessages(buildReplayMessages(payload.data));
+      const snapshot = buildChatSnapshot(payload);
+      storedChildren.current = snapshot.storedChildren;
+      if (payload.data) setHistoryMessages(snapshot.stored);
       const livePrompt = payload.livePrompt?.prompt;
-      setLiveMessages(livePrompt ? buildLivePromptMessages(livePrompt) : []);
+      setLiveMessages(snapshot.live);
       startTimeRef.current = livePrompt?.assistantMeta?.promptStartedAtMillis ?? null;
       setIsSending(!!livePrompt || payload.status === 'prompting');
       if (payload.status) setStatus(payload.status);
@@ -487,6 +498,8 @@ export function useChatSession({
       }
 
       if (s === 'error') {
+        setHistoryMessages(disconnectSubagents);
+        setLiveMessages(disconnectSubagents);
         finishActivePromptAfterError();
       }
 
@@ -597,6 +610,7 @@ export function useChatSession({
 
     clearBufferedChunks();
     pendingPromptRef.current = null;
+    storedChildren.current.clear();
     setHistoryMessages([]);
     setLiveMessages([]);
     setStatus('initializing');
@@ -719,7 +733,7 @@ export function useChatSession({
     ).then(() => {
       forkBaseRef.current = undefined;
       consumeHandoff();
-      setPermissionQueue([]);
+      setPermissionQueue(keepChildPermissions);
     }).catch((e) => {
       console.warn('[useChatSession] Failed to send prompt:', e);
       const message = e instanceof Error ? e.message : String(e);
@@ -758,7 +772,7 @@ export function useChatSession({
 
   const preemptActivePromptForQueue = useCallback(async () => {
     if (!canPreemptQueuedPrompts) return false;
-    setPermissionQueue([]);
+    setPermissionQueue(keepChildPermissions);
     try {
       await ACPBridge.cancelPrompt(conversationId);
       return true;
@@ -897,7 +911,7 @@ export function useChatSession({
 
     if (pendingPromptRef.current && status !== 'prompting') {
       pendingPromptRef.current = null;
-      setPermissionQueue([]);
+      setPermissionQueue(keepChildPermissions);
       startTimeRef.current = null;
       setIsSending(false);
       setLiveMessages((prev) => {
@@ -913,7 +927,7 @@ export function useChatSession({
     if (status === 'prompting') {
       const liveUserMessageCount = liveMessagesRef.current.filter((message) => message.role === 'user').length;
       resetSessionAfterInitialCancelRef.current = !historySession && liveUserMessageCount === 1;
-      setPermissionQueue([]);
+      setPermissionQueue(keepChildPermissions);
       ACPBridge.cancelPrompt(conversationId).catch((error) => {
         console.warn('[useChatSession] Failed to cancel prompt:', error);
         const message = error instanceof Error ? error.message : String(error);

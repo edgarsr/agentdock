@@ -3,6 +3,8 @@ package agentdock.acp
 import agentdock.mcp.BuiltInMcpServer
 import com.agentclientprotocol.client.Client
 import com.agentclientprotocol.client.ClientSession
+import com.agentclientprotocol.client.SubagentOperations
+import com.agentclientprotocol.client.baseClientSession
 import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.common.SessionEvent
 import com.agentclientprotocol.model.*
@@ -15,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -29,7 +32,9 @@ data class PermissionRequest(
     val requestId: String,
     val chatId: String,
     val title: String,
-    val options: List<PermissionOption>
+    val options: List<PermissionOption>,
+    val subagentPath: List<String> = emptyList(),
+    val subagentTitle: String? = null
 )
 
 internal class PendingPermission(
@@ -159,9 +164,9 @@ class AcpClientService private constructor(val project: Project) {
     }
 
     @Volatile
-    internal var sessionUpdateHandler: ((String, SessionUpdate, Boolean, JsonElement?) -> Unit)? = null
+    internal var sessionUpdateHandler: ((String, SessionUpdate, Boolean, JsonElement?, List<String>) -> Unit)? = null
 
-    fun setOnSessionUpdate(handler: (String, SessionUpdate, Boolean, JsonElement?) -> Unit) {
+    fun setOnSessionUpdate(handler: (String, SessionUpdate, Boolean, JsonElement?, List<String>) -> Unit) {
         sessionUpdateHandler = handler
     }
 
@@ -205,16 +210,6 @@ class AcpClientService private constructor(val project: Project) {
         availableCommandsHandler = null
         adapterInitializationStateHandler = null
         sessionConfigOptionsHandler = null
-    }
-
-    internal fun bindLiveSessionOwner(chatId: String, sessionId: String?) {
-        val normalizedSessionId = sessionId?.trim().orEmpty()
-        synchronized(liveOwnerBySessionId) {
-            liveOwnerBySessionId.entries.removeIf { it.value == chatId }
-            if (normalizedSessionId.isNotBlank()) {
-                liveOwnerBySessionId[normalizedSessionId] = chatId
-            }
-        }
     }
 
     fun activeAdapterName(chatId: String): String? = sessions[chatId]?.activeAdapterNameRef?.get()
@@ -301,7 +296,6 @@ class AcpClientService private constructor(val project: Project) {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val sessions = ConcurrentHashMap<String, AgentContext>()
     internal val activeProcesses = ConcurrentHashMap<String, SharedProcess>()
-    internal val liveOwnerBySessionId = ConcurrentHashMap<String, String>()
     internal val configProbeSessionKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
     internal val fallbackProbeDirLock = Any()
     internal var activeFallbackProbeCount = 0
@@ -410,21 +404,30 @@ class AcpClientService private constructor(val project: Project) {
         /** Kept with the request, so a UI taking the chat over can show the ones still waiting. */
         val pendingRequests = ConcurrentHashMap<String, PendingPermission>()
         val pendingElicitations = linkedMapOf<String, PendingElicitation>()
-        val observedToolCallIds = mutableSetOf<String>()
+        // Each SDK operations tree belongs to exactly one attachment, even if a session ID is reused.
+        @Volatile var connection = Any()
+        val observedToolCallIds = mutableMapOf<List<String>, MutableSet<String>>()
 
-        fun deliverSessionUpdate(update: SessionUpdate, isReplay: Boolean, meta: JsonElement?, isPermission: Boolean = false) {
+        @OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
+        fun deliverSessionUpdate(update: SessionUpdate, isReplay: Boolean, meta: JsonElement?, isPermission: Boolean = false, path: List<String> = emptyList()) {
             synchronized(observedToolCallIds) {
+                if (!isReplay && update is SessionUpdate.SubagentUpdate) {
+                    val state = update.state.valueOrNull()
+                    if (state is StateUpdate.Idle && state.stopReason == IdleStopReason.Cancelled) {
+                        cancelPendingElicitations(path + update.sessionId.value)
+                    }
+                }
                 val toolCallId = when (update) {
                     is SessionUpdate.ToolCall -> update.toolCallId.value
                     is SessionUpdate.ToolCallUpdate -> update.toolCallId.value
                     else -> null
                 }
                 if (!isReplay && toolCallId != null) {
-                    val isNew = observedToolCallIds.add(toolCallId)
+                    val isNew = observedToolCallIds.getOrPut(path) { mutableSetOf() }.add(toolCallId)
                     // Permission metadata describes the grant, not the already reported operation.
                     if (isPermission && !isNew) return
                 }
-                sessionUpdateHandler?.invoke(chatId, update, isReplay, meta)
+                sessionUpdateHandler?.invoke(chatId, update, isReplay, meta, path)
             }
         }
 
@@ -436,7 +439,6 @@ class AcpClientService private constructor(val project: Project) {
             statusRef.set(Status.NotStarted)
             sessionIdRef.get()?.let { systemInstructionsInjectedSessionIds.remove(it) }
             sessionIdRef.set(null)
-            synchronized(liveOwnerBySessionId) { liveOwnerBySessionId.entries.removeIf { it.value == chatId } }
             activeAdapterNameRef.set(null)
             activeModeIdRef.set(null)
             activeConfigValues.clear()
@@ -460,6 +462,7 @@ class AcpClientService private constructor(val project: Project) {
 
         /** Detaches the chat from its agent connection; the session identity is kept. */
         private fun releaseConnection() {
+            connection = Any()
             synchronized(observedToolCallIds) { observedToolCallIds.clear() }
             session = null
             sharedProcess = null
@@ -472,9 +475,10 @@ class AcpClientService private constructor(val project: Project) {
             cancelPendingElicitations()
         }
 
-        fun cancelPendingPermissions() {
+        fun cancelPendingPermissions(path: List<String>? = null) {
             // Each request is removed before it completes, so one added meanwhile is never dropped unanswered.
-            pendingRequests.keys.forEach { requestId ->
+            pendingRequests.forEach { (requestId, pending) ->
+                if (path != null && pending.request.subagentPath != path) return@forEach
                 if (pendingRequests.remove(requestId)?.response?.complete(RequestPermissionResponse(RequestPermissionOutcome.Cancelled)) == true) {
                     permissionResolvedHandler?.invoke(requestId)
                 }
@@ -482,9 +486,10 @@ class AcpClientService private constructor(val project: Project) {
         }
 
         @OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
-        fun cancelPendingElicitations() {
+        fun cancelPendingElicitations(path: List<String>? = null) {
             val pending = synchronized(pendingElicitations) {
-                pendingElicitations.values.toList().also { pendingElicitations.clear() }
+                pendingElicitations.values.filter { path == null || it.request.subagentPath == path }
+                    .onEach { pendingElicitations.remove(it.request.requestId) }
             }
             pending.forEach { it.response.complete(CreateElicitationResponse(ElicitationAction.Cancel)) }
             if (pending.isNotEmpty()) elicitationRequestsChangedHandler?.invoke(chatId, false)
@@ -493,16 +498,34 @@ class AcpClientService private constructor(val project: Project) {
 
     internal fun createAgentContext(chatId: String): AgentContext = AgentContext(chatId)
     internal fun createSharedProcess(adapterName: String): SharedProcess = SharedProcess(adapterName)
-    internal fun createSharedSessionOperations(sessionId: String, loading: Boolean): ClientSessionOperations =
-        SharedSessionOperations(sessionId, loading)
+    internal fun createSharedSessionOperations(context: AgentContext, loading: Boolean): ClientSessionOperations =
+        SharedSessionOperations(context, context.connection, emptyList(), loading)
 
-    private inner class SharedSessionOperations(
-        val sessionId: String,
-        private var replaying: Boolean
-    ) : ClientSessionOperations {
-        @OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
+    @OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
+    internal inner class SharedSessionOperations(
+        val context: AgentContext,
+        val connection: Any,
+        val path: List<String>,
+        @Volatile private var replaying: Boolean,
+        private val deliverReplay: Boolean = context.allowReplayDelivery
+    ) : ClientSessionOperations, SubagentOperations {
+        private val setup = if (replaying && path.isNotEmpty()) CompletableDeferred<Unit>() else null
+        @Volatile private var replayFailed = false
+        internal val isReplayFailed: Boolean get() = replayFailed
+
+        internal suspend fun awaitReplaySetup() {
+            setup?.await()
+        }
+
+        internal fun finishReplaySetup() {
+            setup?.complete(Unit)
+        }
+
+        override suspend fun createSubagentOperations(sessionId: SessionId): ClientSessionOperations =
+            SharedSessionOperations(context, connection, path + sessionId.value, replaying, deliverReplay)
+
         override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse =
-            this@AcpClientService.createElicitation(sessionId, request)
+            this@AcpClientService.createElicitation(context, connection, path, request)
 
         override suspend fun requestPermissions(
             toolCall: SessionUpdate.ToolCallUpdate,
@@ -513,55 +536,74 @@ class AcpClientService private constructor(val project: Project) {
                 return RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
             }
 
-            val primaryCtx = synchronized(liveOwnerBySessionId) {
-                liveOwnerBySessionId[sessionId]
-                    ?.let { ownerChatId -> sessions[ownerChatId] }
-                    ?.takeIf { it.sessionIdRef.get() == sessionId }
-            } ?: return RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
+            if (context.connection !== connection) return RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
 
             // Create a missing operation before showing the dialog, but preserve an existing one.
-            primaryCtx.deliverSessionUpdate(toolCall, false, _meta, isPermission = true)
+            context.deliverSessionUpdate(toolCall, false, _meta, isPermission = true, path = path)
 
             val requestId = java.util.UUID.randomUUID().toString()
             val title = toolCall.title ?: "Action"
 
             val request = PermissionRequest(
                 requestId,
-                primaryCtx.chatId,
+                context.chatId,
                 title,
-                permissions
+                permissions,
+                path,
+                subagentTitle(context.chatId, path, runCatching { currentCoroutineContext().baseClientSession }.getOrNull())
             )
 
             val deferred = CompletableDeferred<RequestPermissionResponse>()
-            primaryCtx.pendingRequests[requestId] = PendingPermission(request, deferred)
-
-            permissionRequestHandler?.invoke(request)
-                ?: deferred.complete(RequestPermissionResponse(RequestPermissionOutcome.Cancelled))
-
-            return deferred.await()
+            context.pendingRequests[requestId] = PendingPermission(request, deferred)
+            return try {
+                if (context.connection !== connection) return RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
+                permissionRequestHandler?.invoke(request)
+                    ?: deferred.complete(RequestPermissionResponse(RequestPermissionOutcome.Cancelled))
+                deferred.await()
+            } finally {
+                if (context.pendingRequests.remove(requestId) != null) permissionResolvedHandler?.invoke(requestId)
+            }
         }
 
         override suspend fun notify(event: SessionEvent) {
-            val chatId = liveOwnerBySessionId[sessionId] ?: return
-            val context = sessions[chatId]?.takeIf { it.sessionIdRef.get() == sessionId } ?: return
-            when (event) {
-                is SessionEvent.Setup -> if (replaying) {
-                    context.ignoreUpdatesUntilPrompt = true
-                    context.allowReplayDelivery = true
-                    replaying = false
-                }
-                is SessionEvent.Update -> {
-                    val update = event.update
-                    val adapter = context.activeAdapterNameRef.get() ?: return
-                    handleSessionMetadata(adapter, sessionId, update, context, replaying)
-                    if (!context.allowReplayDelivery) return
-                    if (!replaying && update is SessionUpdate.CurrentModeUpdate) {
-                        context.activeModeIdRef.set(update.currentModeId.value)
+            if (context.connection !== connection) {
+                finishReplaySetup()
+                return
+            }
+            try {
+                when (event) {
+                    is SessionEvent.Setup -> if (replaying) {
+                        if (path.isEmpty()) {
+                            context.ignoreUpdatesUntilPrompt = true
+                            context.allowReplayDelivery = true
+                        }
+                        replaying = false
+                        finishReplaySetup()
                     }
-                    if (!context.ignoreUpdatesUntilPrompt) {
-                        context.deliverSessionUpdate(update, replaying, event._meta)
+                    is SessionEvent.Update -> {
+                        val update = event.update
+                        if (path.isNotEmpty()) {
+                            if (!replaying || deliverReplay) {
+                                context.deliverSessionUpdate(update, replaying, event._meta, path = path)
+                            }
+                            return
+                        }
+                        val sessionId = context.sessionIdRef.get() ?: return
+                        val adapter = context.activeAdapterNameRef.get() ?: return
+                        handleSessionMetadata(adapter, sessionId, update, context, replaying)
+                        if (!context.allowReplayDelivery) return
+                        if (!replaying && update is SessionUpdate.CurrentModeUpdate) {
+                            context.activeModeIdRef.set(update.currentModeId.value)
+                        }
+                        if (!context.ignoreUpdatesUntilPrompt) {
+                            context.deliverSessionUpdate(update, replaying, event._meta)
+                        }
                     }
                 }
+            } catch (t: Throwable) {
+                replayFailed = true
+                finishReplaySetup()
+                throw t
             }
         }
     }

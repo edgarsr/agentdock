@@ -9,6 +9,7 @@ import com.agentclientprotocol.model.ElicitationAction
 import com.agentclientprotocol.model.ElicitationCapabilities
 import com.agentclientprotocol.model.ElicitationFormCapabilities
 import com.agentclientprotocol.model.PROTOCOL_VERSION_V1
+import com.agentclientprotocol.model.SubagentCapabilities
 import com.agentclientprotocol.protocol.Protocol
 import com.agentclientprotocol.transport.StdioTransport
 import java.io.File
@@ -237,6 +238,7 @@ private suspend fun AcpClientService.initializeFreshProcessAttempt(
                 ClientInfo(
                     PROTOCOL_VERSION_V1,
                     ClientCapabilities(
+                        subagents = SubagentCapabilities(),
                         elicitation = ElicitationCapabilities(form = ElicitationFormCapabilities()),
                         _meta = buildJsonObject {
                             put("terminal-auth", JsonPrimitive(true))

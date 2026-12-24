@@ -48,7 +48,7 @@ internal fun AcpClientService.prompt(chatId: String, blocks: List<ContentBlock>)
     }
 
     context.statusRef.set(AcpClientService.Status.Prompting)
-    synchronized(context.observedToolCallIds) { context.observedToolCallIds.clear() }
+    synchronized(context.observedToolCallIds) { context.observedToolCallIds.remove(emptyList()) }
     val promptGeneration = context.promptGeneration.incrementAndGet()
     context.ignoreUpdatesUntilPrompt = false
     var promptResponseReceived = false
@@ -78,7 +78,7 @@ internal fun AcpClientService.prompt(chatId: String, blocks: List<ContentBlock>)
                     if (activeAdapterName != null) {
                         handleSessionMetadata(activeAdapterName, session.sessionId.value, event.update, context)
                     }
-                    if (!context.ignoreUpdatesUntilPrompt && context.promptGeneration.get() == promptGeneration) {
+                    if ((!context.ignoreUpdatesUntilPrompt || event.update.isSubagentEvent()) && context.promptGeneration.get() == promptGeneration) {
                         context.deliverSessionUpdate(event.update, false, event._meta)
                     }
                 }
@@ -128,8 +128,8 @@ internal suspend fun AcpClientService.cancel(chatId: String) {
             session.cancel()
         }
     } finally {
-        context.cancelPendingPermissions()
-        context.cancelPendingElicitations()
+        context.cancelPendingPermissions(emptyList())
+        context.cancelPendingElicitations(emptyList())
     }
 }
 

@@ -121,9 +121,19 @@ function assistantBlockHtml(block: RichContentBlock): string {
       ? block.answers.map(({ question, answer }) => `<span class="question">${escapeHtml(question)}</span>\n${escapeHtml(answer)}`)
         .join('\n\n')
       : escapeHtml(block.text));
+    case 'subagent': {
+      const title = escapeHtml(block.title || 'Subagent');
+      const details = block.description ? ` · ${escapeHtml(block.description)}` : '';
+      return `<details><summary>${title}${details}</summary>${block.messages.map(m => messageHtml(m)).join('')}</details>`;
+    }
+    case 'session_message':
+      return block.message.recipientSessionId === block.sourceSessionId
+        ? (block.blocks.length ? userContentHtml(block.blocks) : bubble(escapeHtml('[Prompt hidden or not provided by the agent]')))
+        : '';
     case 'steering_prompt': return userContentHtml(block.blocks);
     case 'plan': return planHtml(block);
-    case 'image': return block.data ? imageHtml(imageDataSrc(block.data, block.mimeType)) : '';
+    case 'image': return block.data ? imageHtml(imageDataSrc(block.data, block.mimeType))
+      : block.storedImage ? imageHtml(storedImageUrl(block.storedImage)) : '';
     default: return '';
   }
 }

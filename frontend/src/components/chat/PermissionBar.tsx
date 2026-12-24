@@ -17,9 +17,11 @@ const PermissionBar = memo(({ request, currentChatId, onRespond }: PermissionBar
   const agent = isDelegated && request.agentId
     ? availableAgents.find((a) => a.id === request.agentId)
     : undefined;
-  const heading = isDelegated && (agent?.name || request.agentId)
-    ? `${agent?.name || request.agentId} · ${request.title}`
-    : request.title;
+  const heading = request.subagentPath?.length
+    ? `${request.subagentTitle || 'Subagent'} · ${request.title}`
+    : isDelegated && (agent?.name || request.agentId)
+      ? `${agent?.name || request.agentId} · ${request.title}`
+      : request.title;
   const icon = isDelegated && request.agentId
     ? getAgentIcon(request.agentId, availableAgents, 'h-4 w-4')
     : <ShieldAlert size={16} />;

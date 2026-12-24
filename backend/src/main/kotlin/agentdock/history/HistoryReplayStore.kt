@@ -333,6 +333,7 @@ internal object HistoryReplayStore {
                 currentText != null &&
                 lastText != null &&
                 currentType == lastType &&
+                block["subagentPath"] == last["subagentPath"] &&
                 (currentType == "thinking" || currentType == "text")
             if (!mergeable) {
                 writeMergedText()

@@ -3,12 +3,15 @@ import { RichContentBlock } from '../../../types/chat';
 import { SubAgentBlock } from './SubAgentBlock';
 import { PlanBlockComponent } from './PlanBlock';
 import { MarkdownMessage } from '../MarkdownMessage';
+import { plainTextFromBlocks } from '../../../hooks/chatSession/messageBasics';
 import { PromptDetails, UserPromptBubble, steeringPromptMessage } from '../UserMessage';
+import { storedImageUrl } from '../../../utils/imageUrls';
 import { imageDataSrc } from '../../../utils/toolCallImages';
 import { ToolOutputHtml } from './ToolOutputHtml';
 
 interface Props {
   block: RichContentBlock;
+  senderAgentId?: string;
   onImageClick?: (src: string) => void;
   // The agent is still sending the block.
   streaming?: boolean;
@@ -16,8 +19,24 @@ interface Props {
   forceExpanded?: boolean;
 }
 
-export const ContentBlockRenderer: React.FC<Props> = ({ block, onImageClick, streaming = false, forceExpanded = false }) => {
+export const ContentBlockRenderer: React.FC<Props> = ({ block, senderAgentId, onImageClick, streaming = false, forceExpanded = false }) => {
   switch (block.type) {
+    case 'session_message':
+      return block.message.recipientSessionId === block.sourceSessionId ? (
+        <div className="flex flex-col">
+          <UserPromptBubble
+            message={{
+              id: block.message.messageId,
+              role: 'user',
+              content: block.blocks.length ? plainTextFromBlocks(block.blocks) : '[Prompt hidden or not provided by the agent]',
+              ...(block.blocks.length ? { blocks: block.blocks } : {}),
+              ...(senderAgentId ? { senderAgentId } : {}),
+            }}
+            onImageClick={onImageClick ?? (() => {})}
+            forceExpanded={forceExpanded}
+          />
+        </div>
+      ) : null;
     case 'elicitation_answer':
       return <div className="group mt-4 ml-auto flex w-fit max-w-full flex-col items-end">
         <div className="max-w-full rounded-[12px] bg-[var(--user-message-bg)] px-4 pt-3 pb-4 text-foreground">
@@ -37,13 +56,16 @@ export const ContentBlockRenderer: React.FC<Props> = ({ block, onImageClick, str
     case 'text':
       return <MarkdownMessage content={block.text} enableCodeCopy searchable streaming={streaming} />;
     case 'tool_call':
-      return <SubAgentBlock block={block} />;
+      return <SubAgentBlock block={block} senderAgentId={senderAgentId} />;
     case 'plan':
       return <PlanBlockComponent block={block} />;
     case 'html':
       return <ToolOutputHtml item={block} />;
     case 'image': {
-      const src = imageDataSrc(block.data, block.mimeType);
+      const src = block.storedImage
+        ? storedImageUrl(block.storedImage)
+        : block.data ? imageDataSrc(block.data, block.mimeType) : '';
+      if (!src) return null;
       return (
         <div className="w-fit max-w-full mx-auto rounded-lg overflow-hidden">
           <img

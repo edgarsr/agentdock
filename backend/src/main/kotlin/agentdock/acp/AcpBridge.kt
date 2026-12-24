@@ -7,7 +7,6 @@ import com.intellij.openapi.project.Project
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -62,10 +61,10 @@ class AcpBridge(
     /** Adapters being refreshed; true while their runtime checks are still being started. */
     internal val refreshingAdapters = ConcurrentHashMap<String, Boolean>()
     internal val livePromptCaptures = ConcurrentHashMap<String, LivePromptCapture>()
-    /** Bumped each time a finished prompt reaches a chat's stored conversation; see [attachChat]. */
+    /** Bumped when a prompt is stored or a background event is queued; see [attachChat]. */
     internal val historyRevisions = ConcurrentHashMap<String, Long>()
     internal val chatDeliveryLocks = ConcurrentHashMap<String, Any>()
-    internal val lateHistoryEventQueues = ConcurrentHashMap<String, Channel<LateHistoryEvent>>()
+    internal val lateHistoryEventQueues = ConcurrentHashMap<String, MutableList<LateHistoryEvent>>()
     internal val historyReplayCaptures = ConcurrentHashMap<String, HistoryReplayCapture>()
     internal val historyLoadMutexes = ConcurrentHashMap<String, HistoryLoadMutexEntry>()
     internal val replayFreshnessProbes = ConcurrentHashMap<String, ReplayFreshnessProbe>()

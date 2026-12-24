@@ -5,28 +5,20 @@ import React, {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { AgentCallBlock as AgentCallBlockData, Message } from '../../../types/chat';
+import { disconnectSubagents } from '../../../hooks/chatSession/messageProcessing';
 import { ACPBridge } from '../../../utils/bridge';
-import { buildLivePromptMessages, buildReplayMessages } from '../../../utils/replay';
+import { buildChatSnapshot } from '../../../utils/replay';
 import { useBufferedMessageChunks } from '../../../hooks/chatSession/useBufferedMessageChunks';
 import { ChatLink, ConversationTitlesContext, useChatUi } from '../../ChatLink';
-import { getAgentIcon } from '../../tabbar/TabIcons';
 import { Tooltip } from '../shared/Tooltip';
-import { Button } from '../../ui/Button';
 import { chatInsetFocusClassName } from '../shared/focusStyles';
-import { UserMessage } from '../UserMessage';
-import {
-  EARLIER_PROMPTS_BATCH_SIZE,
-  computeVisibleMessageCutoff,
-  countUserMessages,
-  dedupeAgentCallOverrides,
-} from '../visibleMessages';
+import { EmbeddedAssistantProps, EmbeddedConversation } from './EmbeddedConversation';
 import { SubAgentShell } from './SubAgentBlock';
 
 let attachRequestCounter = 0;
@@ -52,14 +44,6 @@ export const AgentCallAncestorProvider: React.FC<{ chatId: string; children: Rea
     </AgentCallAncestorContext.Provider>
   );
 };
-
-interface EmbeddedAssistantProps {
-  message: Message;
-  onImageClick: (src: string) => void;
-  hasFollowingMessage: boolean;
-  agentIconPath?: string;
-  isActivePrompt?: boolean;
-}
 
 interface Props {
   block: AgentCallBlockData;
@@ -89,13 +73,9 @@ export const AgentCallBlock: React.FC<Props> = ({
   );
   const prevTargetStatusRef = useRef<TargetStatus>(isParentActivePrompt ? 'running' : 'done');
   const [messages, setMessages] = useState<Message[]>([]);
-  const [revealedPromptCount, setRevealedPromptCount] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [deleted, setDeleted] = useState(false);
 
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const followBottomRef = useRef(true);
-  const expandAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
   const loadedRef = useRef(false);
   const sawUserChunkForTurnRef = useRef(false);
@@ -146,8 +126,6 @@ export const AgentCallBlock: React.FC<Props> = ({
     setLoaded(false);
     loadedRef.current = false;
     setDeleted(false);
-    setRevealedPromptCount(0);
-    followBottomRef.current = true;
     sawUserChunkForTurnRef.current = false;
 
     const unsubAttached = ACPBridge.onChatAttached((e) => {
@@ -155,8 +133,7 @@ export const AgentCallBlock: React.FC<Props> = ({
       if (payload.chatId !== block.targetChatId || payload.requestId !== activeRequestIdRef.current) return;
 
       clearBufferedChunks();
-      const stored = payload.data ? buildReplayMessages(payload.data) : [];
-      const live = payload.livePrompt?.prompt ? buildLivePromptMessages(payload.livePrompt.prompt) : [];
+      const { stored, live } = buildChatSnapshot(payload);
       const allMessages = [...stored, ...live];
       const backendRunning = payload.status === 'initializing' || payload.status === 'prompting';
 
@@ -179,7 +156,7 @@ export const AgentCallBlock: React.FC<Props> = ({
       const payload = e.detail.payload;
       if (payload.chatId !== block.targetChatId) return;
       clearBufferedChunks();
-      setMessages(buildReplayMessages(payload.data));
+      setMessages(buildChatSnapshot(payload).stored);
       setDeleted(false);
       loadedRef.current = true;
       setLoaded(true);
@@ -189,14 +166,14 @@ export const AgentCallBlock: React.FC<Props> = ({
       const chunk = e.detail.chunk;
       if (chunk.chatId !== block.targetChatId) return;
 
-      if (chunk.role === 'user') {
+      if (chunk.role === 'user' && !chunk.subagentPath?.length) {
         sawUserChunkForTurnRef.current = true;
       }
       setDeleted(false);
       setLoaded(true);
       enqueueChunk(chunk);
 
-      if (chunk.role === 'user') {
+      if (chunk.role === 'user' && !chunk.subagentPath?.length) {
         markFlushUnscheduled();
         applyBufferedChunks('user-chunk');
       } else if (chunk.type === 'prompt_done') {
@@ -225,6 +202,7 @@ export const AgentCallBlock: React.FC<Props> = ({
         markFlushUnscheduled();
         applyBufferedChunks('status-ready');
         sawUserChunkForTurnRef.current = false;
+        setMessages(disconnectSubagents);
         setTargetStatus('error');
       }
     });
@@ -260,54 +238,6 @@ export const AgentCallBlock: React.FC<Props> = ({
     });
   }, [isExpanded, isRecursive, targetStatus, block.targetChatId]);
 
-  const handleBodyScroll = useCallback(() => {
-    const el = bodyRef.current;
-    if (!el) return;
-    followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!isExpanded || isRecursive) return;
-    const el = bodyRef.current;
-    if (!el) return;
-    if (expandAnchorRef.current) {
-      const { scrollHeight, scrollTop } = expandAnchorRef.current;
-      expandAnchorRef.current = null;
-      el.scrollTop = scrollTop + (el.scrollHeight - scrollHeight);
-      return;
-    }
-    if (followBottomRef.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [isExpanded, isRecursive, loaded, messages, revealedPromptCount]);
-
-  const { visibleMessages, hiddenCount, hiddenPromptCount, userPromptNumberById, dedupedById } = useMemo(() => {
-    const cutoffIndex = computeVisibleMessageCutoff(messages, revealedPromptCount);
-    const numbering = new Map<string, number>();
-    let promptNum = 0;
-    for (const msg of messages) {
-      if (msg.role === 'user') {
-        numbering.set(msg.id, ++promptNum);
-      }
-    }
-    return {
-      visibleMessages: messages.slice(cutoffIndex),
-      hiddenCount: cutoffIndex,
-      hiddenPromptCount: countUserMessages(messages, cutoffIndex),
-      userPromptNumberById: numbering,
-      dedupedById: dedupeAgentCallOverrides(messages),
-    };
-  }, [messages, revealedPromptCount]);
-
-  const handleRevealEarlier = useCallback(() => {
-    const el = bodyRef.current;
-    if (el) {
-      expandAnchorRef.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
-    }
-    followBottomRef.current = false;
-    setRevealedPromptCount((prev) => prev + EARLIER_PROMPTS_BATCH_SIZE);
-  }, []);
-
   const agent = availableAgents.find((a) => a.id === block.targetAgentId);
   const title =
     conversationTitles.get(block.targetChatId)?.trim() ||
@@ -317,7 +247,6 @@ export const AgentCallBlock: React.FC<Props> = ({
     'Agent';
 
   const isRunning = targetStatus === 'running';
-  const safeImageClick = onImageClick ?? (() => {});
 
   const headerActions = !deleted ? (
     <Tooltip variant="minimal" content="Open chat">
@@ -335,78 +264,9 @@ export const AgentCallBlock: React.FC<Props> = ({
     </Tooltip>
   ) : null;
 
-  const renderBody = () => {
-    if (!loaded) {
-      return <span className="opacity-40 italic">Loading...</span>;
-    }
-
-    if (deleted) {
-      return <span className="opacity-40 italic">Chat is no longer available.</span>;
-    }
-
-    if (messages.length === 0) {
-      return (
-        <span className="opacity-40 italic">
-          {isRunning ? 'Starting agent...' : 'No response recorded.'}
-        </span>
-      );
-    }
-
-    const lastMessage = messages[messages.length - 1];
-    const awaitingAssistant =
-      lastMessage.role === 'user' ||
-      (lastMessage.role === 'assistant' &&
-        (lastMessage.contentBlocks?.length ?? 0) === 0 &&
-        !lastMessage.content);
-
-    return (
-      <AgentCallAncestorProvider chatId={block.targetChatId}>
-        <div className="flex flex-col leading-relaxed">
-          {hiddenCount > 0 && (
-            <div className="flex justify-center mb-4">
-              <Button onClick={handleRevealEarlier} variant="outline">
-                Show {Math.min(hiddenPromptCount, EARLIER_PROMPTS_BATCH_SIZE)} earlier message{Math.min(hiddenPromptCount, EARLIER_PROMPTS_BATCH_SIZE) > 1 ? 's' : ''}
-              </Button>
-            </div>
-          )}
-          {visibleMessages.map((msg, idx) => {
-            if (msg.role === 'user') {
-              return (
-                <UserMessage
-                  key={msg.id}
-                  message={msg}
-                  onImageClick={safeImageClick}
-                  promptNumber={userPromptNumberById.get(msg.id)}
-                />
-              );
-            }
-            const resolvedAgentIconPath = msg.agentId
-              ? availableAgents.find((a) => a.id === msg.agentId)?.iconPath
-              : agent?.iconPath;
-            return (
-              <AssistantMessageComponent
-                key={msg.id}
-                message={dedupedById?.get(msg.id) ?? msg}
-                onImageClick={safeImageClick}
-                hasFollowingMessage={idx < visibleMessages.length - 1}
-                agentIconPath={resolvedAgentIconPath}
-                isActivePrompt={isRunning && idx === visibleMessages.length - 1 && !msg.metaComplete}
-              />
-            );
-          })}
-          {awaitingAssistant && (
-            <span className="opacity-40 italic mt-2">
-              {isRunning ? 'Waiting for response...' : 'Finished without response.'}
-            </span>
-          )}
-        </div>
-      </AgentCallAncestorProvider>
-    );
-  };
-
   return (
     <SubAgentShell
-      icon={getAgentIcon(block.targetAgentId, availableAgents, 'h-3.5 w-3.5')}
+      agentId={block.targetAgentId}
       title={title}
       isPending={isRunning}
       isError={targetStatus === 'error'}
@@ -420,10 +280,13 @@ export const AgentCallBlock: React.FC<Props> = ({
         setIsExpanded((prev) => !prev);
       }}
       headerActions={headerActions}
-      bodyRef={bodyRef}
-      onBodyScroll={handleBodyScroll}
+      embedded
     >
-      {!isRecursive && isExpanded ? renderBody() : null}
+      {!isRecursive && isExpanded && <AgentCallAncestorProvider chatId={block.targetChatId}>
+        <EmbeddedConversation key={block.targetChatId} messages={messages} loaded={loaded} deleted={deleted}
+          isRunning={isRunning} agentIconPath={agent?.iconPath} onImageClick={onImageClick}
+          AssistantMessageComponent={AssistantMessageComponent} />
+      </AgentCallAncestorProvider>}
     </SubAgentShell>
   );
 };

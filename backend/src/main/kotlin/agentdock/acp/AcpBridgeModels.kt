@@ -176,6 +176,7 @@ internal data class ChatAttachedPayload(
     val livePrompt: LivePromptPayload? = null,
     val status: String? = null,
     val sessionId: String? = null,
+    val subagentStates: List<JsonObject> = emptyList(),
     val permissions: List<JsonObject> = emptyList(),
     val elicitations: List<ElicitationRequestPayload> = emptyList()
 )
@@ -219,6 +220,7 @@ internal data class LateHistoryEvent(
 internal data class ReplaySessionCapture(
     val sessionId: String,
     val adapterName: String,
+    val subagentPrompts: MutableMap<String, ReplayPromptCapture> = mutableMapOf(),
     val prompts: MutableList<ReplayPromptCapture> = mutableListOf()
 )
 

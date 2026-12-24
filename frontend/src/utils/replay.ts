@@ -2,12 +2,13 @@ import {
   ChatAttachedPayload,
   ContentChunk,
   ConversationReplayData,
+  ConversationReplayLoadedPayload,
   Message,
   ReplayContentBlock,
   ReplayPromptEntry,
   ToolCallEvent,
 } from '../types/chat';
-import { applyChunks } from '../hooks/chatSession/messageProcessing';
+import { applyChunks, restoreSubagents } from '../hooks/chatSession/messageProcessing';
 import { stripTransferredContextForDisplay } from '../hooks/chatSession/chunkBlockHelpers';
 import {
   applyToolCallEvent,
@@ -24,6 +25,8 @@ const ASSISTANT_EVENT_TYPES = new Set([
   'image',
   'html',
   'agent_call',
+  'subagent',
+  'session_message',
   'audio',
   'video',
   'file',
@@ -72,7 +75,7 @@ function replayAssistantChunks(prompt: ReplayPromptEntry, promptKey: string): Co
   const toolKinds = new Map<string, string>();
 
   return (prompt.events || []).flatMap((event, eventIndex) => {
-    if (event.role && event.role !== 'assistant') return [];
+    if (!event.subagentPath?.length && event.role && event.role !== 'assistant') return [];
     const type = event.type || 'text';
     if (!ASSISTANT_EVENT_TYPES.has(type)) return [];
 
@@ -86,7 +89,11 @@ function replayAssistantChunks(prompt: ReplayPromptEntry, promptKey: string): Co
     if (toolCallId && toolKind) toolKinds.set(toolCallId, toolKind);
 
     return [{
-      ...baseChunk('assistant'),
+      ...baseChunk(event.role ?? 'assistant'),
+      subagentPath: event.subagentPath,
+      subagent: event.subagent,
+      sessionMessage: event.sessionMessage,
+      sourceSessionId: event.sourceSessionId,
       type: type as ContentChunk['type'],
       text: event.text,
       answers: event.answers,
@@ -94,6 +101,7 @@ function replayAssistantChunks(prompt: ReplayPromptEntry, promptKey: string): Co
       blocks: event.blocks?.map((block) => block.type === 'image' ? { ...block, data: block.data || '' } : block),
       timestamp: event.timestamp,
       data: event.data,
+      storedImage: event.storedImage,
       path: event.path,
       targetChatId: event.targetChatId,
       targetAgentId: event.targetAgentId,
@@ -247,13 +255,49 @@ export function attachedConversation(payload: ChatAttachedPayload): Conversation
  * renders live agent output, so both paths share one set of rendering rules.
  */
 export function buildReplayMessages(data: ConversationReplayData): Message[] {
-  const messages: Message[] = [];
-  (data.sessions || []).forEach((session, sessionIndex) => {
-    (session.prompts || []).forEach((prompt, promptIndex) => {
-      messages.push(...buildTurnMessages(prompt, `${sessionIndex}-${promptIndex}`));
+  return replayTurns(data).stored;
+}
+
+export function buildChatSnapshot(payload: ChatAttachedPayload | ConversationReplayLoadedPayload) {
+  const attached = 'livePrompt' in payload ? payload : undefined;
+  const data = attached ? attachedConversation(attached) : payload.data;
+  const { stored, live, storedChildren } = replayTurns(data ?? { sessions: [] }, attached?.livePrompt?.prompt);
+  return {
+    stored: restoreSubagents(stored, payload.chatId, payload.subagentStates?.filter(s => storedChildren.has(s.subagentPath[0]))),
+    live: restoreSubagents(live, payload.chatId, payload.subagentStates?.filter(s => !storedChildren.has(s.subagentPath[0]))),
+    storedChildren,
+  };
+}
+
+function replayTurns(data: ConversationReplayData, current?: ReplayPromptEntry) {
+  const stored: Message[] = [];
+  const live: Message[] = [];
+  const storedChildren = new Set<string>();
+  const sessions = data.sessions ?? [];
+  sessions.forEach((session, sessionIndex) => {
+    // Background work can span prompts. Keep a single transcript where the child was introduced.
+    const owners = new Map<string, ReplayContentBlock[]>();
+    const prompts = (session.prompts || []).map(prompt => {
+      const source = prompt.events ?? [];
+      if (!source.some(event => event.subagentPath?.length)) return { prompt, events: source };
+      const events: ReplayContentBlock[] = [];
+      for (const event of source) {
+        const child = event.subagentPath?.[0];
+        if (child && !owners.has(child)) {
+          owners.set(child, events);
+          if (prompt !== current && sessionIndex === sessions.length - 1) storedChildren.add(child);
+        }
+        (child ? owners.get(child)! : events).push(event);
+      }
+      return { prompt, events };
+    });
+    prompts.forEach(({ prompt, events }, promptIndex) => {
+      const active = prompt === current;
+      const key = active ? 'live' : `${sessionIndex}-${promptIndex}`;
+      (active ? live : stored).push(...buildTurnMessages({ ...prompt, events }, key, active));
     });
   });
-  return messages;
+  return { stored, live, storedChildren };
 }
 
 function extractReplayToolCallEvent(

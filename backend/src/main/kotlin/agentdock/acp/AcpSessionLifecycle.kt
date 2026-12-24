@@ -1,10 +1,12 @@
 package agentdock.acp
 
+import com.agentclientprotocol.client.BaseClientSession
 import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.SessionCreationParameters
 import com.agentclientprotocol.model.SessionConfigOption
 import com.agentclientprotocol.model.SessionId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -165,7 +167,6 @@ private fun AcpClientService.sessionOperationsFactory(
 ) = ClientOperationsFactory { sessionId, response ->
     context.sessionIdRef.set(sessionId.value)
     context.activeAdapterNameRef.set(adapterInfo.id)
-    bindLiveSessionOwner(context.chatId, sessionId.value)
     val metadata = response.configOptions.orEmpty().runtimeMetadata()
     if (metadata != null) {
         updateSessionRuntimeMetadata(adapterInfo, metadata, context, applyCurrentValues = false)
@@ -173,7 +174,7 @@ private fun AcpClientService.sessionOperationsFactory(
         context.runtimeMetadataRef.set(adapterRuntimeMetadataMap[adapterInfo.id])
         preferredModeId?.trim()?.takeIf(String::isNotEmpty)?.let(context.activeModeIdRef::set)
     }
-    createSharedSessionOperations(sessionId.value, loading)
+    createSharedSessionOperations(context, loading)
 }
 
 @Suppress("OPT_IN_USAGE")
@@ -242,6 +243,22 @@ internal suspend fun AcpClientService.loadSessionIntoContext(
     systemInstructionsInjectedSessionIds.add(session.sessionId.value)
 
     context.session = session
+    // Each listed child drains its own history before Setup, possibly announcing more children.
+    val protocolJob = sharedProc.protocolScope?.coroutineContext?.get(Job)
+    suspend fun awaitSubagentReplays(parent: BaseClientSession) {
+        for (child in parent.subagents) {
+            val ops = child.operations as? AcpClientService.SharedSessionOperations ?: continue
+            if (ops.isReplayFailed) continue
+            val handle = protocolJob?.invokeOnCompletion { ops.finishReplaySetup() }
+            try {
+                ops.awaitReplaySetup()
+            } finally {
+                handle?.dispose()
+            }
+            if (!ops.isReplayFailed && protocolJob?.isActive != false) awaitSubagentReplays(child)
+        }
+    }
+    awaitSubagentReplays(session)
     context.syncAppliedConfigGeneration()
 }
 

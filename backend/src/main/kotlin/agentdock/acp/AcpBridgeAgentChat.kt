@@ -811,6 +811,7 @@ private fun extractResponseAndSummary(events: List<JsonObject>): Pair<String, St
     var anonToolCounter = 0
 
     for (event in events) {
+        if ("subagentPath" in event) continue
         val type = (event["type"] as? JsonPrimitive)?.contentOrNull ?: continue
         when (type) {
             "text" -> {

@@ -87,7 +87,7 @@ export function ElicitationForm({ request }: { request: ElicitationRequest }) {
     <form noValidate aria-label={`${request.agentName} question`} aria-busy={submitting} onKeyDown={sendChoiceOnEnter}
       onSubmit={(event: FormEvent) => { event.preventDefault(); void respond('accept'); }}>
       <fieldset disabled={submitting} className="min-w-0">
-        <RequestCard heading={heading} icon={<MessageCircleQuestion size={16} />}
+        <RequestCard heading={request.subagentPath?.length ? `${request.subagentTitle || 'Subagent'}${heading ? ` · ${heading}` : ''}` : heading} icon={<MessageCircleQuestion size={16} />}
           onDismiss={() => void respond('decline')} actions={(inline || showSend || error) ? <>
             {error && <p role="alert" className="w-full break-words text-error">{error}</p>}
             {inline && renderField(last, fields.length - 1, true)}
