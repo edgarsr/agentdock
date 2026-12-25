@@ -3,6 +3,7 @@
   "name": "Google Antigravity",
   "iconPath": "/icons/antigravity.svg",
   "sessionListPosixCwd": true,
+  "sessionDeleteMethod": "antigravityCliSessionDelete",
   "restartAfterProbe": true,
   "distribution": {
     "type": "archive",

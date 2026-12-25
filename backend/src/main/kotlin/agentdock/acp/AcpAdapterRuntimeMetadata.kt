@@ -160,6 +160,8 @@ private suspend fun AcpClientService.cleanupProbeSessions(
                         val deleted = sessionDeleteAvailable && protocol.deleteAcpSession(adapterInfo, sessionId)
                         deleted || (sessionCloseAvailable && protocol.closeAcpSession(sessionId))
                     }
+                    adapterInfo.restartAfterProbe ->
+                        AgentDockHistoryService.registerEphemeralSession(project.basePath, adapterInfo.id, sessionId)
                     else -> AgentDockHistoryService.deleteSessionImmediately(
                         projectPath = probeProjectPath,
                         sessionId = sessionId,

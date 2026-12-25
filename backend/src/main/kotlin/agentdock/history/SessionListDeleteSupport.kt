@@ -5,20 +5,25 @@ import agentdock.acp.AcpAdapterConfig
 import agentdock.acp.AcpClientService
 import agentdock.acp.deleteHistorySession
 import agentdock.acp.canDeleteHistorySession
+import agentdock.acp.runAdapterCliCommand
 import com.intellij.openapi.project.ProjectManager
 import java.io.File
+import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 internal object SessionListDeleteSupport {
     private const val ACP_METHOD = "acp"
     private const val COPILOT_SESSION_STATE_METHOD = "copilotSessionStateDelete"
     private const val KILO_CLI_METHOD = "kiloCliSessionDelete"
+    private const val ANTIGRAVITY_CLI_METHOD = "antigravityCliSessionDelete"
+    private val ANTIGRAVITY_CLI_DELETE_TIMEOUT = 25.seconds
 
     private fun sessionDeleteMethod(adapterName: String): String? =
         runCatching { AcpAdapterConfig.getAdapterInfo(adapterName).sessionDeleteMethod }.getOrNull()
 
     fun canDeleteSession(adapterName: String): Boolean = when (sessionDeleteMethod(adapterName)) {
         ACP_METHOD -> isAcpSessionDeleteAvailable(adapterName)
-        COPILOT_SESSION_STATE_METHOD, KILO_CLI_METHOD -> true
+        COPILOT_SESSION_STATE_METHOD, KILO_CLI_METHOD, ANTIGRAVITY_CLI_METHOD -> true
         else -> !AcpAdapterConfig.isSupported(adapterName)
     }
 
@@ -43,8 +48,23 @@ internal object SessionListDeleteSupport {
             KILO_CLI_METHOD -> runCatching {
                 runAgentHistoryCliCommand(adapterName, projectPath, listOf("session", "delete", sessionId))
             }.isSuccess
+            ANTIGRAVITY_CLI_METHOD -> deleteAntigravityCliSession(adapterName, sessionId)
             else -> false
         }
+
+    /** Deletes a saved Antigravity conversation via `agy conversations clean` */
+    private fun deleteAntigravityCliSession(adapterName: String, sessionId: String): Boolean {
+        val cleanSessionId = runCatching { UUID.fromString(sessionId.trim()).toString() }.getOrNull() ?: return false
+        val result = runAdapterCliCommand(
+            adapterId = adapterName,
+            args = listOf("conversations", "clean", "--yes", cleanSessionId),
+            timeout = ANTIGRAVITY_CLI_DELETE_TIMEOUT
+        ) ?: return false
+        return !result.timedOut && (
+            result.exitCode == 0 ||
+                "${result.stderr}\n${result.stdout}".contains("conversation \"$cleanSessionId\" not found", ignoreCase = true)
+        )
+    }
 
     /** Deletes [dir] only where Copilot keeps one session, so a wrong path never removes anything else. */
     private fun deleteFileSessionDirectory(dir: File?): Boolean {
