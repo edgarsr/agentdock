@@ -22,9 +22,9 @@ const BUILT_IN_MCP_FEATURES: ReadonlyArray<{
 }> = [
   {
     id: 'bookmarks',
-    title: 'Bookmarks',
-    description: 'Let agents view project and chat bookmarks, and add, edit, or remove bookmarks in the current chat. Ask them to bookmark web URLs, files, local images, prompts, or links to other chats.',
-    tools: ['list_bookmarks', 'add_bookmark', 'add_image_bookmark', 'update_bookmark', 'remove_bookmark'],
+    title: 'Bookmarks and notes',
+    description: 'Let agents view project and chat bookmarks, read chat notes when you ask, and add, edit, or remove bookmarks in the current chat. Ask them to bookmark web URLs, files, local images, prompts, or links to other chats.',
+    tools: ['list_bookmarks', 'add_bookmark', 'add_image_bookmark', 'update_bookmark', 'remove_bookmark', 'read_chat_notes'],
   },
   {
     id: 'html-preview',

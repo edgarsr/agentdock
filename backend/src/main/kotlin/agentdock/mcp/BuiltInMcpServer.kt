@@ -211,7 +211,7 @@ internal class BuiltInMcpServer : Disposable {
         val instructions = buildList {
             add("MCP server provided by Agent Dock, the JetBrains IDE GUI plugin through which the user is communicating with you over ACP (Agent Client Protocol).")
             if (enabled.any { it in BOOKMARK_TOOL_NAMES }) {
-                add("Manages bookmarks in the active chat. Read bookmarks when the user references them; only add, update, or remove bookmarks when the user asks.")
+                add("Manages bookmarks and notes in the active chat. Read bookmarks or notes when the user references them or asks; only add, update, or remove bookmarks when the user asks.")
             }
             if ("embed_html" in enabled) {
                 add("Can embed self-contained HTML inline in the chat via embed_html.")
@@ -244,6 +244,7 @@ internal class BuiltInMcpServer : Disposable {
             name == "add_image_bookmark" -> addImageBookmark(binding, args)
             name == "update_bookmark" -> updateBookmark(binding, args)
             name == "remove_bookmark" -> removeBookmark(binding, args)
+            name == "read_chat_notes" -> readChatNotes(binding)
             name == "embed_html" -> renderHtml(binding, args)
             name == "list_agents" -> withBridge(binding) { it.listAgents() }
             name == "list_chats" -> listChats(binding, args)
@@ -281,6 +282,11 @@ internal class BuiltInMcpServer : Disposable {
         val localBookmarks = HistoryReplayStore.loadConversationNotes(binding.projectPath, binding.conversationId)
             .bookmarks.map(::formatBookmarkForAgent)
         return ToolResult(JsonArray(projectBookmarks + localBookmarks).toString())
+    }
+
+    private fun readChatNotes(binding: SessionBinding): ToolResult {
+        val text = HistoryReplayStore.loadConversationNotes(binding.projectPath, binding.conversationId).text.trim()
+        return ToolResult(text.ifEmpty { "This chat has no notes." })
     }
 
     private fun addBookmark(binding: SessionBinding, args: JsonObject): ToolResult {
@@ -631,6 +637,11 @@ internal class BuiltInMcpServer : Disposable {
                 }
               },
               {
+                "name": "read_chat_notes",
+                "description": "Read the current chat's notes when requested or referenced by the user.",
+                "inputSchema": { "type": "object", "properties": {} }
+              },
+              {
                 "name": "embed_html",
                 "description": "Embed self-contained HTML inline in the chat. Use (1) sparingly, for compact UI elements or design comparisons when interactive HTML works better than plain text or static images, (2) when you already have an HTML file worth showing, or (3) when the user asks to render HTML. Do not use for general written communication. Pass 'html' for new snippets (saved automatically and returned as 'path' for later edits) or 'path' for an existing .html/.htm file. The canvas inherits the chat UI theme by default; set explicit background and text colors when showing a specific light or dark design.",
                 "inputSchema": {
@@ -717,7 +728,7 @@ internal class BuiltInMcpServer : Disposable {
         ).jsonArray.map { it.jsonObject }
 
         private val BOOKMARK_TOOL_NAMES = setOf(
-            "list_bookmarks", "add_bookmark", "add_image_bookmark", "update_bookmark", "remove_bookmark"
+            "list_bookmarks", "add_bookmark", "add_image_bookmark", "update_bookmark", "remove_bookmark", "read_chat_notes"
         )
         private val AGENT_CHAT_TOOL_NAMES = setOf(
             "list_agents", "list_chats", "read_chat", "send_to_chat", "start_chat", "wait_for_chat"
