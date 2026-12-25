@@ -26,7 +26,7 @@ private data class RuntimePlatform(
     val target: String,
     val libc: String,
     val libcSuffix: String,
-    val archToken: String,
+    val targetArch: String,
     val artifactArch: String,
     val goArch: String
 )
@@ -224,14 +224,13 @@ private fun detectRuntimePlatform(): RuntimePlatform {
     val isArm64 = arch.contains("aarch64") || arch.contains("arm64")
     val archiveArch = if (isArm64) "arm64" else "x64"
     val targetArch = if (isArm64) "aarch64" else "x86_64"
-    val archToken = if (isArm64) "arm64" else "x86_64"
     val artifactArch = if (isArm64) "aarch64" else "amd64"
     val goArch = if (isArm64) "arm64" else "amd64"
 
     return when {
-        os.contains("win") -> RuntimePlatform("windows", archiveArch, "zip", "$targetArch-pc-windows-msvc", "msvc", "", archToken, artifactArch, goArch)
-        os.contains("mac") -> RuntimePlatform("darwin", archiveArch, "tar.gz", "$targetArch-apple-darwin", "", "", archToken, artifactArch, goArch)
-        else -> RuntimePlatform("linux", archiveArch, "tar.gz", "$targetArch-unknown-linux-gnu", "gnu", "", archToken, artifactArch, goArch)
+        os.contains("win") -> RuntimePlatform("windows", archiveArch, "zip", "$targetArch-pc-windows-msvc", "msvc", "", targetArch, artifactArch, goArch)
+        os.contains("mac") -> RuntimePlatform("darwin", archiveArch, "tar.gz", "$targetArch-apple-darwin", "", "", targetArch, artifactArch, goArch)
+        else -> RuntimePlatform("linux", archiveArch, "tar.gz", "$targetArch-unknown-linux-gnu", "gnu", "", targetArch, artifactArch, goArch)
     }
 }
 
@@ -246,11 +245,12 @@ private fun resolveArchiveDownloadUrl(
     return template
         .replace("{platform}", runtime.platform)
         .replace("{arch}", runtime.archiveArch)
-        .replace("{archToken}", runtime.archToken)
+        .replace("{targetArch}", runtime.targetArch)
         .replace("{artifactArch}", runtime.artifactArch)
         .replace("{goArch}", runtime.goArch)
         .replace("{osDir}", AcpExecutionMode.hostPlatform())
         .replace("{ext}", runtime.archiveExt)
+        .replace("{exe}", if (runtime.platform == "windows") ".exe" else "")
         .replace("{target}", runtime.target)
         .replace("{libc}", runtime.libc)
         .replace("{libcSuffix}", runtime.libcSuffix)

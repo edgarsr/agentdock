@@ -277,6 +277,21 @@ class AcpQuotaService : Disposable {
                         }
                     }
                 }
+                "grok-build" -> {
+                    val resetAt = (root["resetsAt"] as? JsonPrimitive)?.contentOrNull
+                    if (resetAt.isNullOrBlank() || hasDisplayableQuotaReset(resetAt)) {
+                        roundPercent((root["usedPercent"] as? JsonPrimitive)?.doubleOrNull)?.let {
+                            val label = when ((root["period"] as? JsonPrimitive)?.contentOrNull) {
+                                "weekly" -> "7d"
+                                "monthly" -> "Monthly"
+                                else -> "Plan"
+                            }
+                            details.add("$label: $it%")
+                            percentages["plan"] = it
+                            mainPercent = it
+                        }
+                    }
+                }
             }
             if (details.isEmpty()) null
             else QuotaDetail(adapter.id, adapter.name, mainPercent, details, percentages)

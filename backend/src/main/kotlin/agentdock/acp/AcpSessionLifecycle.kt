@@ -136,6 +136,7 @@ internal suspend fun AcpClientService.applySessionConfigOptions(
                 protocol.setSessionConfigOptionRaw(sessionId, configId, requestedValue, option.type)
             }.getOrElse { return false }
             sharedProcess.markConfigMutated()
+            if (option.matchesCategory("mode")) context.recordLegacyMode(adapterName, requestedValue)
             updateMetadataFromConfigOptionResponse(adapterName, response, context)
             cacheIsAuthoritative = true
         }
@@ -168,6 +169,7 @@ private fun AcpClientService.sessionOperationsFactory(
     context.sessionIdRef.set(sessionId.value)
     context.activeAdapterNameRef.set(adapterInfo.id)
     val metadata = response.configOptions.orEmpty().runtimeMetadata()
+        ?.withLegacyMode(adapterInfo, response.modes?.toConfigOption())
     if (metadata != null) {
         updateSessionRuntimeMetadata(adapterInfo, metadata, context, applyCurrentValues = false)
     } else {

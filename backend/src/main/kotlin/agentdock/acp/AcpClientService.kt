@@ -51,7 +51,7 @@ class AcpClientService private constructor(val project: Project) {
             configOptions.firstOrNull { option -> categories.any(option::matchesCategory) }
 
         private val modelOption get() = option("model")
-        private val modeOption get() = option("mode")
+        val modeOption get() = option("mode")
         private val reasoningOption get() = configOptions.findReasoningEffortOption()
 
         val currentModelId get() = modelOption?.currentValue?.takeIf(String::isNotEmpty)

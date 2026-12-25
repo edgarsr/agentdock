@@ -1,14 +1,16 @@
 package agentdock.acp
 
 import agentdock.history.AgentDockHistoryService
-import agentdock.history.GrokSessionHistory
+import com.agentclientprotocol.model.SessionModeState
 import com.agentclientprotocol.protocol.JsonRpcException
 import com.agentclientprotocol.protocol.Protocol
+import com.agentclientprotocol.rpc.ACPJson
 import com.agentclientprotocol.rpc.JsonRpcErrorCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -43,7 +45,10 @@ internal suspend fun AcpClientService.fetchAdapterRuntimeMetadata(
         configProbeSessionKeys.add(probeSessionKey)
 
         try {
+            val modes = (result["modes"] as? JsonObject)?.takeIf { adapterInfo.legacyModes }
+                ?.let { runCatching { ACPJson.decodeFromJsonElement(SessionModeState.serializer(), it) }.getOrNull() }
             val configMetadata = runtimeMetadataFromSessionResponseJson(result)
+                .withLegacyMode(adapterInfo, modes?.toConfigOption())
             val cached = protocol.collectConfigOptionsCatalog(
                 sessionId = sessionId,
                 adapterInfo = adapterInfo,
@@ -130,10 +135,8 @@ private suspend fun AcpClientService.cleanupProbeSessions(
         try {
             withTimeoutOrNull(PROBE_SESSION_OPERATION_TIMEOUT) {
                 when {
-                    adapterInfo.sessionDeleteMethod == "grokCliSessionDelete" ->
-                        GrokSessionHistory.grokCliSessionDelete(adapterInfo.id, probeProjectPath, sessionId)
                     adapterInfo.sessionDeleteMethod == "acp" -> {
-                        val deleted = sessionDeleteAvailable && protocol.deleteAcpSession(sessionId)
+                        val deleted = sessionDeleteAvailable && protocol.deleteAcpSession(adapterInfo, sessionId)
                         deleted || (sessionCloseAvailable && protocol.closeAcpSession(sessionId))
                     }
                     else -> AgentDockHistoryService.deleteSessionImmediately(

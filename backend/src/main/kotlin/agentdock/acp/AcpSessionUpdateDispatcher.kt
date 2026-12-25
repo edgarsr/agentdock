@@ -39,6 +39,9 @@ internal suspend fun AcpClientService.handleSessionMetadata(
                 }
             }
         }
+        is SessionUpdate.CurrentModeUpdate -> {
+            if (!isReplay) context?.recordLegacyMode(adapterName, update.currentModeId.value)
+        }
         else -> Unit
     }
 }

@@ -76,6 +76,9 @@ internal object AcpAdapterUpdates {
                     ?: return null
                 tagName.removePrefix(source.tagPrefix)
             }
+            AcpAdapterConfig.UpdateSourceType.VERSION_FILE ->
+                platformBinary(source.versionUrl)?.let(::httpGet)?.trim()
+                    ?.takeIf { Regex("""\d[\w.-]*""").matches(it) }
         }
     }
 

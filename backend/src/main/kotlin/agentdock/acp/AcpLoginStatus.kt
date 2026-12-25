@@ -1,15 +1,12 @@
 package agentdock.acp
 
 import com.agentclientprotocol.rpc.MethodName
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlin.time.Duration.Companion.seconds
 
 internal object AcpLoginStatus {
@@ -18,7 +15,6 @@ internal object AcpLoginStatus {
     private const val CODEX_METHOD = "codexCliLoginStatus"
     private const val CURSOR_METHOD = "cursorCliStatus"
     private const val COPILOT_RPC_METHOD = "copilotRpcAuthStatus"
-    private const val GROK_BUILD_METHOD = "grokBuildAuthFile"
     private const val QODER_METHOD = "qoderCliStatus"
     private const val STATUS_TIMEOUT_SECONDS = 10L
 
@@ -36,7 +32,6 @@ internal object AcpLoginStatus {
         CODEX_METHOD -> resolveCodex(adapterInfo)
         CURSOR_METHOD -> resolveCursor(adapterInfo)
         COPILOT_RPC_METHOD -> AcpCopilotAuthenticationRpc.fetchLoginStatus(adapterInfo.id)
-        GROK_BUILD_METHOD -> resolveGrokBuild()
         QODER_METHOD -> resolveQoder(adapterInfo)
         else -> null
     }
@@ -62,13 +57,6 @@ internal object AcpLoginStatus {
 
     private fun resolveCursor(adapterInfo: AcpAdapterConfig.AdapterInfo): Boolean? =
         runCliStatusCommand(adapterInfo, listOf("status"))?.let(::parseCursorLoginStatus)
-
-    private fun resolveGrokBuild(): Boolean? {
-        val authFile = File(System.getProperty("user.home"), ".grok/auth.json")
-        if (!authFile.isFile) return false
-        val content = runCatching { authFile.readText() }.getOrNull() ?: return null
-        return parseGrokBuildLoginStatus(content)
-    }
 
     private fun resolveQoder(adapterInfo: AcpAdapterConfig.AdapterInfo): Boolean? =
         runCliStatusCommand(adapterInfo, listOf("status"))?.let(::parseQoderLoginStatus)
@@ -104,15 +92,11 @@ internal fun parseCodexLoginStatus(output: String): Boolean? {
     }
 }
 
-internal fun parseCursorLoginStatus(output: String): Boolean =
-    !output.contains("Not logged in", ignoreCase = true)
+internal fun parseCursorLoginStatus(output: String): Boolean? = when {
+    output.contains("Not logged in", ignoreCase = true) -> false
+    output.contains("Logged in", ignoreCase = true) -> true
+    else -> null
+}
 
 internal fun parseQoderLoginStatus(output: String): Boolean =
     !output.contains("Account: Not logged in", ignoreCase = true)
-
-internal fun parseGrokBuildLoginStatus(content: String): Boolean? = runCatching {
-    Json.parseToJsonElement(content).jsonObject.values.any { authEntry ->
-        val key = (authEntry as? JsonObject)?.get("key") as? JsonPrimitive
-        key?.contentOrNull?.isNotBlank() == true
-    }
-}.getOrNull()

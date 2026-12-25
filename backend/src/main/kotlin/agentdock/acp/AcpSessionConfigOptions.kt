@@ -1,5 +1,6 @@
 package agentdock.acp
 
+import com.agentclientprotocol.model.SessionModeState
 import com.agentclientprotocol.protocol.Protocol
 import com.agentclientprotocol.rpc.MethodName
 import java.time.Instant
@@ -79,6 +80,23 @@ internal fun runtimeMetadataFromSessionResponseJson(
     return runtimeMetadataFromConfigOptionsJson(response["configOptions"])
 }
 
+internal fun SessionModeState.toConfigOption() = AcpConfigOption(
+    id = "mode",
+    name = "Mode",
+    category = "mode",
+    type = "select",
+    currentValue = currentModeId.value,
+    options = availableModes.map { AcpConfigOptionValue(it.id.value, it.name, it.description) }
+)
+
+/** Adds [modeOption] for an agent that leaves its modes out of `configOptions`. */
+internal fun AcpClientService.AdapterRuntimeMetadata.withLegacyMode(
+    adapterInfo: AcpAdapterConfig.AdapterInfo,
+    modeOption: AcpConfigOption?
+): AcpClientService.AdapterRuntimeMetadata =
+    if (!adapterInfo.legacyModes || modeOption == null || this.modeOption != null) this
+    else copy(configOptions = configOptions + modeOption)
+
 internal fun runtimeMetadataFromSetConfigOptionResponseJson(
     response: JsonObject
 ): AcpClientService.AdapterRuntimeMetadata {
@@ -139,6 +157,7 @@ internal suspend fun Protocol.collectConfigOptionsCatalog(
             }
             onConfigMutated?.invoke()
             runtimeMetadataFromSetConfigOptionResponseJson(response)
+                .withLegacyMode(adapterInfo, initialMetadata.modeOption)
         }
         optionsByModel[model.value] = metadata.configOptions
     }

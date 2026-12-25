@@ -61,7 +61,8 @@ object AcpAdapterConfig {
 
     @Serializable
     enum class UpdateSourceType {
-        @SerialName("github_release") GITHUB_RELEASE
+        @SerialName("github_release") GITHUB_RELEASE,
+        @SerialName("version_file") VERSION_FILE
     }
 
     @Serializable
@@ -69,7 +70,9 @@ object AcpAdapterConfig {
         val type: UpdateSourceType,
         val owner: String? = null,
         val repo: String? = null,
-        val tagPrefix: String = "v"
+        val tagPrefix: String = "v",
+        /** Per-platform URL of a text file holding only the latest version. */
+        val versionUrl: PlatformBinary? = null
     )
 
     @Serializable
@@ -95,6 +98,10 @@ object AcpAdapterConfig {
         val iconPathDark: String? = null,
         val sessionListPosixCwd: Boolean = false,
         val sessionDeleteMethod: String = "acp",
+        /** ACP extension method deleting a session, for agents without the standard `session/delete`. */
+        val sessionDeleteRequest: String? = null,
+        /** The agent accepts a `mode` config option, but lists its modes only in the older `modes` field. */
+        val legacyModes: Boolean = false,
         /** Restarts the agent after the config probe, for agents giving later sessions of a process the probe session's directory. */
         val restartAfterProbe: Boolean = false,
         val distribution: Distribution,

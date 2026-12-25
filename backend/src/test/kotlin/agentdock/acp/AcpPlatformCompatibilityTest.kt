@@ -48,35 +48,20 @@ class AcpPlatformCompatibilityTest {
     }
 
     @Test
-    fun `Grok Build adapter uses the npm ACP stdio command`() = withOsName("Windows 11") {
+    fun `Grok Build adapter uses the unified CLI ACP stdio command`() = withOsName("Windows 11") {
         val adapter = AcpAdapterConfig.getAdapterInfo("grok-build")
 
-        assertEquals("@xai-official/grok", adapter.distribution.packageName)
-        assertEquals("1.0.4", adapter.distribution.minimumVersion)
+        assertEquals("https://x.ai/cli/unified/latest-windows", platformBinary(adapter.distribution.updateSource?.versionUrl))
         assertEquals(listOf("--no-auto-update", "agent", "stdio"), adapter.args)
-        assertEquals("grokCliSessionDelete", adapter.sessionDeleteMethod)
+        assertEquals("_x.ai/session/delete", adapter.sessionDeleteRequest)
         assertEquals("acp", adapter.loginMethod)
         assertEquals("cli", adapter.logoutMethod)
         assertEquals(listOf("logout"), adapter.logoutArgs)
-        assertEquals("grokBuildAuthFile", adapter.loginStatusMethod)
+        assertEquals("cursorCliStatus", adapter.loginStatusMethod)
         assertEquals(
-            listOf("cmd.exe", "/c", File("C:/agent/node_modules/.bin/grok.cmd").absolutePath) + adapter.args,
+            listOf(File("C:/agent/agent-host.exe").absolutePath) + adapter.args,
             buildAdapterLaunchCommand("C:/agent", adapter)
         )
-    }
-
-    @Test
-    fun `Grok Build login status parser checks for an auth key`() {
-        assertEquals(
-            true,
-            parseGrokBuildLoginStatus("""{"https://auth.x.ai:account":{"key":"token","auth_mode":"oidc"}}""")
-        )
-        assertEquals(
-            false,
-            parseGrokBuildLoginStatus("""{"https://auth.x.ai:account":{"auth_mode":"oidc"}}""")
-        )
-        assertEquals(false, parseGrokBuildLoginStatus("{}"))
-        assertEquals(null, parseGrokBuildLoginStatus("not json"))
     }
 
     @Test

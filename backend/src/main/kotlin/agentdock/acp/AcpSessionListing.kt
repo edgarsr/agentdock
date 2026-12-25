@@ -83,11 +83,11 @@ internal suspend fun AcpClientService.deleteHistorySession(adapterName: String, 
     val sharedProc = activeProcesses[adapterName]?.takeIf { it.isHealthy() } ?: return false
     if (!sharedProc.sessionDeleteAvailable) return false
     val protocol = sharedProc.protocol ?: return false
-    return protocol.deleteAcpSession(sessionId)
+    return protocol.deleteAcpSession(AcpAdapterPaths.getAdapterInfo(adapterName), sessionId)
 }
 
-internal suspend fun Protocol.deleteAcpSession(sessionId: String): Boolean =
-    sendSessionLifecycleRequest("session/delete", sessionId)
+internal suspend fun Protocol.deleteAcpSession(adapterInfo: AcpAdapterConfig.AdapterInfo, sessionId: String): Boolean =
+    sendSessionLifecycleRequest(adapterInfo.sessionDeleteRequest ?: "session/delete", sessionId)
 
 internal suspend fun Protocol.closeAcpSession(sessionId: String): Boolean =
     sendSessionLifecycleRequest("session/close", sessionId)

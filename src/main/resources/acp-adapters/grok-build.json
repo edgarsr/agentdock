@@ -4,17 +4,23 @@
   "iconPath": "/icons/grok-build.svg",
   "iconPathLight": "/icons/grok-build-light.svg",
   "iconPathDark": "/icons/grok-build-dark.svg",
-  "sessionListPosixCwd": true,
-  "sessionDeleteMethod": "grokCliSessionDelete",
+  "sessionDeleteRequest": "_x.ai/session/delete",
+  "legacyModes": true,
   "distribution": {
-    "type": "npm",
+    "type": "archive",
     "version": "latest",
-    "minimumVersion": "1.0.4",
-    "packageName": "@xai-official/grok"
-  },
-  "launchBinary": {
-    "win": "node_modules/.bin/grok.cmd",
-    "unix": "node_modules/.bin/grok"
+    "downloadUrl": "https://x.ai/cli/unified/agent-host-{version}-{osDir}-{targetArch}{exe}",
+    "binaryName": {
+      "win": "agent-host.exe",
+      "unix": "agent-host"
+    },
+    "updateSource": {
+      "type": "version_file",
+      "versionUrl": {
+        "win": "https://x.ai/cli/unified/latest-windows",
+        "unix": "https://x.ai/cli/unified/latest"
+      }
+    }
   },
   "args": [
     "--no-auto-update",
@@ -22,21 +28,18 @@
     "stdio"
   ],
   "logoutMethod": "cli",
-  "loginStatusMethod": "grokBuildAuthFile",
-  "agentVersionConfig": {
-    "args": [
-      "version"
-    ],
-    "pattern": "(\\d+\\.\\d+[\\d.\\-]*)"
-  },
+  "loginStatusMethod": "cursorCliStatus",
   "cli": {
     "executable": {
-      "win": "node_modules/.bin/grok.cmd",
-      "unix": "node_modules/.bin/grok"
+      "win": "agent-host.exe",
+      "unix": "agent-host"
     },
     "resumeArgs": [
       "--resume",
       "{sessionId}"
-    ]
+    ],
+    "environment": {
+      "GROK_DISABLE_AUTOUPDATER": "1"
+    }
   }
 }

@@ -68,10 +68,14 @@ internal object AcpConfigOptionsCache {
     ): CachedAdapterConfigOptions {
         return synchronized(lock) {
             val current = readAllLocked()
-            val updated = readValidLocked(adapterInfo, current).updatedWithSnapshot(
+            val cached = readValidLocked(adapterInfo, current)
+            val updated = cached.updatedWithSnapshot(
                 adapterInfo = adapterInfo,
                 adapterVersion = adapterVersion(adapterInfo),
-                metadata = metadata
+                metadata = metadata.withLegacyMode(
+                    adapterInfo,
+                    cached?.configOptions?.firstOrNull { it.matchesCategory("mode") }
+                )
             )
             writeAllLocked(current.copy(adapters = current.adapters + (adapterInfo.id to updated)))
             updated

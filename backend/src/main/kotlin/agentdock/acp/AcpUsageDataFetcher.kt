@@ -31,6 +31,7 @@ internal object AcpUsageDataFetcher {
         "antigravity",
         "github-copilot-cli",
         "cursor-cli",
+        "grok-build",
     )
     private data class UsageCacheEntry(val attemptedAtNanos: Long, val value: String)
 
@@ -84,6 +85,7 @@ internal object AcpUsageDataFetcher {
                 "antigravity" -> fetchAntigravityUsageDataUncached()
                 "github-copilot-cli" -> fetchCopilotUsageDataUncached(adapterId)
                 "cursor-cli" -> fetchCursorUsageDataUncached()
+                "grok-build" -> fetchGrokUsageDataUncached()
                 else -> ""
             }
             usageCache[adapterId] = UsageCacheEntry(System.nanoTime(), value)
@@ -213,6 +215,18 @@ internal object AcpUsageDataFetcher {
             if (!hasQuota) return ""
             buildJsonObject { put("quota", data) }.toString()
         }.getOrDefault("")
+    }
+
+    private fun fetchGrokUsageDataUncached(): String {
+        val output = runAdapterCliCommand(
+            adapterId = "grok-build",
+            args = listOf("usage", "--json"),
+            timeout = LOCAL_USAGE_TIMEOUT_SECONDS.seconds
+        )?.takeIf { it.exitCode == 0 }?.stdout ?: return ""
+        val status = runCatching {
+            Json.parseToJsonElement(output).jsonObject["status"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
+        return if (status == "ok") output else ""
     }
 
     private fun fetchCopilotUsageDataUncached(adapterId: String): String {

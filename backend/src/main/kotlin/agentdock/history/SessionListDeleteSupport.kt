@@ -10,7 +10,6 @@ import java.io.File
 
 internal object SessionListDeleteSupport {
     private const val ACP_METHOD = "acp"
-    private const val GROK_CLI_METHOD = "grokCliSessionDelete"
     private const val COPILOT_SESSION_STATE_METHOD = "copilotSessionStateDelete"
     private const val CURSOR_SESSION_DIR_METHOD = "cursorSessionDirDelete"
     private const val KILO_CLI_METHOD = "kiloCliSessionDelete"
@@ -20,7 +19,7 @@ internal object SessionListDeleteSupport {
 
     fun canDeleteSession(adapterName: String): Boolean = when (sessionDeleteMethod(adapterName)) {
         ACP_METHOD -> isAcpSessionDeleteAvailable(adapterName)
-        GROK_CLI_METHOD, COPILOT_SESSION_STATE_METHOD, CURSOR_SESSION_DIR_METHOD, KILO_CLI_METHOD -> true
+        COPILOT_SESSION_STATE_METHOD, CURSOR_SESSION_DIR_METHOD, KILO_CLI_METHOD -> true
         else -> false
     }
 
@@ -37,7 +36,6 @@ internal object SessionListDeleteSupport {
     suspend fun deleteSession(projectPath: String, adapterName: String, sessionId: String, sourceFilePath: String?): Boolean =
         when (sessionDeleteMethod(adapterName)) {
             ACP_METHOD -> deleteAcpSession(adapterName, sessionId)
-            GROK_CLI_METHOD -> GrokSessionHistory.grokCliSessionDelete(adapterName, projectPath, sessionId)
             // These sessions are only files, so they are deleted without the agent, and finding none means nothing is left to delete.
             COPILOT_SESSION_STATE_METHOD, CURSOR_SESSION_DIR_METHOD -> {
                 val path = sourceFilePath?.takeIf { it.isNotBlank() }
@@ -61,14 +59,13 @@ internal object SessionListDeleteSupport {
         return isSessionDir && deleteHistoryDirectoryIfExists(sessionDir)
     }
 
-    private suspend fun deleteAcpSession(adapterName: String, sessionId: String): Boolean {
-        val service = ProjectManager.getInstance().openProjects
+    /** Asks each project's agent process in turn, as an agent may refuse to delete a session open in another process. */
+    private suspend fun deleteAcpSession(adapterName: String, sessionId: String): Boolean =
+        ProjectManager.getInstance().openProjects
             .asSequence()
             .map(AcpClientService::getInstance)
-            .firstOrNull { it.isAdapterReady(adapterName) && it.canDeleteHistorySession(adapterName) }
-            ?: return false
-        return service.deleteHistorySession(adapterName, sessionId)
-    }
+            .filter { it.isAdapterReady(adapterName) && it.canDeleteHistorySession(adapterName) }
+            .any { it.deleteHistorySession(adapterName, sessionId) }
 
     private fun isAcpSessionDeleteAvailable(adapterName: String): Boolean =
         ProjectManager.getInstance().openProjects

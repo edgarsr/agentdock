@@ -571,8 +571,9 @@ export function useAppController() {
       ? item.adapterName
       : defaultNewTabAgentId;
     const historyTab = historyChat(item, false, agentId);
-    setChats((prev) => (existing
-      ? prev.map((chat) => (chat.id === existing.id ? historyTab : chat))
+    // Looked up in `prev`, as the pinned chat may have been listed after the last render.
+    setChats((prev) => (prev.some((chat) => conversationKeyOf(chat) === conversationKey)
+      ? prev.map((chat) => (conversationKeyOf(chat) === conversationKey ? historyTab : chat))
       : [...prev, historyTab]));
     initTabUi(historyTab.id);
     activateChat(historyTab.id);
