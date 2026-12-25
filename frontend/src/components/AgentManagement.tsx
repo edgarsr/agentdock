@@ -264,6 +264,10 @@ export function AgentManagementView({
             const showUsage = agent.loginStatusSupported !== true || agent.loggedIn === true;
             const isLast = index === agents.length - 1;
             const initializationDetail = agent.initializationDetail?.trim();
+            const downloadStatus = agent.downloadStatus?.trim();
+            const installStatusLabel = downloadStatus && !downloadStatus.startsWith('Error')
+              ? downloadStatus
+              : 'Installing...';
             const canResolveStatus = isDownloaded && agent.readyKnown === true;
             const isStatusUnknown = isDownloaded && !isStarting && !canResolveStatus;
             const canUpdate = isDownloaded && agent.updateAvailable === true && !isInstalling;
@@ -345,11 +349,10 @@ export function AgentManagementView({
                     )}
 
                     <div className="flex flex-col gap-1.5">
-                      {isInstalling && agent.downloadStatus && (
+                      {isInstalling && (
                         <div className="flex items-center gap-3">
                           <LoadingSpinner />
-                          <span>Installing...</span>
-                          <span className="font-normal italic truncate">{agent.downloadStatus}</span>
+                          <span className="min-w-0 truncate">{installStatusLabel}</span>
                         </div>
                       )}
 
