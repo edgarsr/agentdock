@@ -24,16 +24,6 @@ class AcpPlatformCompatibilityTest {
     }
 
     @Test
-    fun `Cursor uses ACP login and CLI logout`() {
-        val adapter = AcpAdapterConfig.getAdapterInfo("cursor-cli")
-
-        assertEquals("acp", adapter.loginMethod)
-        assertEquals("cli", adapter.logoutMethod)
-        assertEquals(listOf("logout"), adapter.logoutArgs)
-        assertEquals("cursorCliStatus", adapter.loginStatusMethod)
-    }
-
-    @Test
     fun `Kimi Code adapter uses the npm ACP command`() = withOsName("Windows 11") {
         val adapter = AcpAdapterConfig.getAdapterInfo("kimi-code")
 
@@ -57,7 +47,7 @@ class AcpPlatformCompatibilityTest {
         assertEquals("acp", adapter.loginMethod)
         assertEquals("cli", adapter.logoutMethod)
         assertEquals(listOf("logout"), adapter.logoutArgs)
-        assertEquals("cursorCliStatus", adapter.loginStatusMethod)
+        assertEquals("grokCliStatus", adapter.loginStatusMethod)
         assertEquals(
             listOf(File("C:/agent/agent-host.exe").absolutePath) + adapter.args,
             buildAdapterLaunchCommand("C:/agent", adapter)

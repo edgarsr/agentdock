@@ -71,10 +71,13 @@ object AcpAdapterPaths {
 
     /**
      * Deletes, once per IDE process, built-in adapter runtimes without their configured launch file, such as one
-     * installed from a distribution that has since changed; they can never be used.
+     * installed from a distribution that has since changed, and those of retired agents; they can never be used.
      */
     internal fun deleteUnusableRuntimes() {
         if (!unusableRuntimeCleanupStarted.compareAndSet(false, true)) return
+        AcpAdapterConfig.retiredAdapters.flatMap { listOf(it, "$it.installing", "$it.previous") }.forEach {
+            File(getDependenciesDir(), it).deleteRecursively()
+        }
         AcpAdapterConfig.getAllAdapters().values.filterNot { it.isCustom }.forEach { adapterInfo ->
             val runtimeDir = File(getDependenciesDir(), adapterInfo.id)
             if (runtimeDir.isDirectory && !hasInstalledAdapterLaunch(runtimeDir, adapterInfo)) {

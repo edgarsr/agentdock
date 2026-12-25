@@ -242,9 +242,6 @@ private suspend fun AcpClientService.initializeFreshProcessAttempt(
                         elicitation = ElicitationCapabilities(form = ElicitationFormCapabilities()),
                         _meta = buildJsonObject {
                             put("terminal-auth", JsonPrimitive(true))
-                            adapterInfo.clientCapabilitiesMeta.forEach { (key, value) ->
-                                put(key, value)
-                            }
                         }
                     )
                 )

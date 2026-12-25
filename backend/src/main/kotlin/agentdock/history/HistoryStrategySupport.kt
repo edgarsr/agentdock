@@ -129,14 +129,12 @@ internal fun resolveHistoryPathTemplate(template: String, projectPath: String?, 
     val slug = historyProjectPathSlug(windowsProject)
     val slugCollapsed = historyProjectPathSlugCollapsed(windowsProject)
     val hashSha256 = historyHashSha256(hashProject)
-    val hashMd5 = historyHashMd5(hashProject)
 
     val resolved = template
         .replace("~", home)
         .replace("{projectPathSlug}", slug)
         .replace("{projectPathSlugCollapsed}", slugCollapsed)
         .replace("{projectHashSha256}", hashSha256)
-        .replace("{projectHashMd5}", hashMd5)
         .replace("{slug}", slug)
         .replace("{hash}", hashSha256)
         .replace("{sessionId}", sessionId ?: "")

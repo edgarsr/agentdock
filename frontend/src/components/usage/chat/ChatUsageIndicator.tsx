@@ -2,7 +2,6 @@ import { ClaudeChatUsage } from './ClaudeChatUsage';
 import { CopilotChatUsage } from './CopilotChatUsage';
 import { CodexChatUsage } from './CodexChatUsage';
 import { AntigravityChatUsage } from './AntigravityChatUsage';
-import { CursorChatUsage } from './CursorChatUsage';
 import { GrokChatUsage } from './GrokChatUsage';
 
 interface ChatUsageIndicatorProps {
@@ -28,8 +27,6 @@ export function ChatUsageIndicator({ agentId, modelId }: ChatUsageIndicatorProps
       return <AntigravityChatUsage modelId={modelId} />;
     case 'github-copilot-cli':
       return <CopilotChatUsage />;
-    case 'cursor-cli':
-      return <CursorChatUsage modelId={modelId} />;
     case 'grok-build':
       return <GrokChatUsage />;
     default:

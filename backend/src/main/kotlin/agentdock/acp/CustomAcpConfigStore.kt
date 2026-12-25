@@ -36,12 +36,18 @@ object CustomAcpConfigStore {
     private val configFile: File
         get() = File(AcpAdapterPaths.getBaseRuntimeDir(), "custom-acp.json")
 
-    fun load(): List<CustomAcpConfig> = synchronized(lock) {
+    fun load(): List<CustomAcpConfig> = readConfigs().orEmpty()
+
+    /** Whether the agent is configured, enabled or not; assumed so while the configuration is unreadable, as chats of others are deleted. */
+    internal fun isConfigured(id: String): Boolean = readConfigs()?.any { it.id == id } ?: true
+
+    /** Null when the configuration file exists but cannot be read. */
+    private fun readConfigs(): List<CustomAcpConfig>? = synchronized(lock) {
         val file = configFile
         if (!file.isFile) return@synchronized emptyList()
         runCatching {
             normalize(json.decodeFromString<List<CustomAcpConfig>>(file.readText()))
-        }.getOrDefault(emptyList())
+        }.getOrNull()
     }
 
     fun getAdapter(id: String): AcpAdapterConfig.AdapterInfo? =

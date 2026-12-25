@@ -7,7 +7,6 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.time.YearMonth
 import java.time.ZoneOffset
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -30,7 +29,6 @@ internal object AcpUsageDataFetcher {
         "codex",
         "antigravity",
         "github-copilot-cli",
-        "cursor-cli",
         "grok-build",
     )
     private data class UsageCacheEntry(val attemptedAtNanos: Long, val value: String)
@@ -84,7 +82,6 @@ internal object AcpUsageDataFetcher {
                 "codex" -> fetchCodexUsageDataUncached()
                 "antigravity" -> fetchAntigravityUsageDataUncached()
                 "github-copilot-cli" -> fetchCopilotUsageDataUncached(adapterId)
-                "cursor-cli" -> fetchCursorUsageDataUncached()
                 "grok-build" -> fetchGrokUsageDataUncached()
                 else -> ""
             }
@@ -146,26 +143,6 @@ internal object AcpUsageDataFetcher {
                 JsonObject(obj + ("authType" to JsonPrimitive("subscription"))).toString()
             } else SUBSCRIPTION_FALLBACK_JSON
         } catch (_: Exception) { SUBSCRIPTION_FALLBACK_JSON }
-    }
-
-    private fun fetchCursorUsageDataUncached(): String {
-        val accessToken = readCursorAccessToken() ?: return ""
-        val cookie = cursorSessionCookie(accessToken) ?: return ""
-        return try {
-            val conn = java.net.URI("https://cursor.com/api/usage-summary").toURL()
-                .openConnection() as java.net.HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Cookie", cookie)
-            conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-            conn.connectTimeout = 5000
-            conn.readTimeout = 5000
-            if (conn.responseCode == 200) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else ""
-        } catch (_: Exception) {
-            ""
-        }
     }
 
     /**
@@ -377,45 +354,5 @@ internal object AcpUsageDataFetcher {
         val resolved = rawPath.replace("~", System.getProperty("user.home"))
         val file = File(resolved)
         return if (!file.exists()) null else file.readText()
-    }
-
-    private fun readCursorAccessToken(): String? {
-        for (file in cursorAuthFiles()) {
-            val token = runCatching {
-                Json.parseToJsonElement(file.readText()).jsonObject["accessToken"]?.jsonPrimitive?.content
-            }.getOrNull()?.takeIf { it.isNotBlank() }
-            if (token != null) return token
-        }
-        return null
-    }
-
-    private fun cursorAuthFiles(): List<File> {
-        val home = System.getProperty("user.home")
-        val appData = System.getenv("APPDATA")
-        val preferred = when (AcpExecutionMode.hostPlatform()) {
-            "windows" -> listOfNotNull(
-                appData?.let { File(it, "Cursor/auth.json") },
-                File(home, "AppData/Roaming/Cursor/auth.json")
-            )
-            "macos" -> listOf(File(home, ".cursor/auth.json"))
-            else -> listOf(File(home, ".config/cursor/auth.json"))
-        }
-        return (preferred + listOf(
-            File(home, ".cursor/auth.json"),
-            File(home, ".config/cursor/auth.json")
-        ) + listOfNotNull(appData?.let { File(it, "Cursor/auth.json") }))
-            .distinctBy { it.absolutePath }
-            .filter { it.isFile }
-    }
-
-    private fun cursorSessionCookie(accessToken: String): String? {
-        val payload = accessToken.split('.').getOrNull(1) ?: return null
-        val padded = payload + "=".repeat((4 - payload.length % 4) % 4)
-        val claims = runCatching {
-            Json.parseToJsonElement(String(Base64.getUrlDecoder().decode(padded), StandardCharsets.UTF_8)).jsonObject
-        }.getOrNull() ?: return null
-        val sub = claims["sub"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
-        val userId = sub.substringAfterLast('|').ifBlank { sub }
-        return "WorkosCursorSessionToken=$userId%3A%3A$accessToken"
     }
 }

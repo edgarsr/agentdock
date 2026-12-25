@@ -11,7 +11,6 @@ import java.io.File
 internal object SessionListDeleteSupport {
     private const val ACP_METHOD = "acp"
     private const val COPILOT_SESSION_STATE_METHOD = "copilotSessionStateDelete"
-    private const val CURSOR_SESSION_DIR_METHOD = "cursorSessionDirDelete"
     private const val KILO_CLI_METHOD = "kiloCliSessionDelete"
 
     private fun sessionDeleteMethod(adapterName: String): String? =
@@ -19,8 +18,8 @@ internal object SessionListDeleteSupport {
 
     fun canDeleteSession(adapterName: String): Boolean = when (sessionDeleteMethod(adapterName)) {
         ACP_METHOD -> isAcpSessionDeleteAvailable(adapterName)
-        COPILOT_SESSION_STATE_METHOD, CURSOR_SESSION_DIR_METHOD, KILO_CLI_METHOD -> true
-        else -> false
+        COPILOT_SESSION_STATE_METHOD, KILO_CLI_METHOD -> true
+        else -> !AcpAdapterConfig.isSupported(adapterName)
     }
 
     fun resolveSourceFilePath(projectPath: String, adapterName: String, sessionId: String): String {
@@ -28,7 +27,6 @@ internal object SessionListDeleteSupport {
             "claude-code" -> resolveClaudeSourceFilePath(projectPath, sessionId)
             "codex" -> resolveCodexSourceFilePath(projectPath, sessionId)
             "github-copilot-cli" -> resolveGithubCopilotSourceFilePath(projectPath, sessionId)
-            "cursor-cli" -> resolveCursorSourceFilePath(projectPath, sessionId)
             else -> ""
         }
     }
@@ -37,7 +35,7 @@ internal object SessionListDeleteSupport {
         when (sessionDeleteMethod(adapterName)) {
             ACP_METHOD -> deleteAcpSession(adapterName, sessionId)
             // These sessions are only files, so they are deleted without the agent, and finding none means nothing is left to delete.
-            COPILOT_SESSION_STATE_METHOD, CURSOR_SESSION_DIR_METHOD -> {
+            COPILOT_SESSION_STATE_METHOD -> {
                 val path = sourceFilePath?.takeIf { it.isNotBlank() }
                     ?: resolveSourceFilePath(projectPath, adapterName, sessionId)
                 path.isBlank() || deleteFileSessionDirectory(File(path).parentFile)
@@ -48,14 +46,10 @@ internal object SessionListDeleteSupport {
             else -> false
         }
 
-    /** Deletes [dir] only where Copilot and Cursor keep one session, so a wrong path never removes anything else. */
+    /** Deletes [dir] only where Copilot keeps one session, so a wrong path never removes anything else. */
     private fun deleteFileSessionDirectory(dir: File?): Boolean {
         val sessionDir = dir?.let { runCatching { it.canonicalFile }.getOrNull() } ?: return false
-        val parent = sessionDir.parentFile ?: return false
-        val home = System.getProperty("user.home")
-        val isSessionDir = parent == File(home, ".copilot/session-state").canonicalFile ||
-            parent == File(home, ".cursor/acp-sessions").canonicalFile ||
-            parent.parentFile == File(home, ".cursor/chats").canonicalFile
+        val isSessionDir = sessionDir.parentFile == File(System.getProperty("user.home"), ".copilot/session-state").canonicalFile
         return isSessionDir && deleteHistoryDirectoryIfExists(sessionDir)
     }
 
@@ -152,17 +146,5 @@ internal object SessionListDeleteSupport {
                 .any { it == expectedProjectPath }
             matchedSessionId == sessionId && matchesProject
         }?.absolutePath.orEmpty()
-    }
-
-    private fun resolveCursorSourceFilePath(projectPath: String, sessionId: String): String {
-        val files = findMatchingHistoryFiles(resolveHistoryPathTemplate("~/.cursor/chats/{projectHashMd5}/*/store.db", projectPath))
-        val chatFile = files.firstOrNull { file ->
-            val sessionDir = file.parentFile ?: return@firstOrNull false
-            sessionDir.name == sessionId
-        }
-        if (chatFile != null) return chatFile.absolutePath
-
-        val acpSessionDb = File(System.getProperty("user.home"), ".cursor/acp-sessions/$sessionId/store.db")
-        return if (acpSessionDb.exists()) acpSessionDb.absolutePath else ""
     }
 }

@@ -117,7 +117,8 @@ internal object HistorySyncService {
         val indexFile = HistoryStorage.ensureProjectIndexFile(projectPath)
         val rawExisting = HistoryStorage.readProjectIndex(indexFile)
         val existing = rawExisting.filter { conversation ->
-            runCatching { HistoryStorage.requireSafeConversationId(conversation.id) }.isSuccess
+            runCatching { HistoryStorage.requireSafeConversationId(conversation.id) }.isSuccess &&
+                !isLastUsedWithUnsupportedAgent(conversation)
         }
         val availableSessions = availableSessionResult.sessions
         val scannedAdapters = availableSessionResult.scannedAdapters
@@ -451,6 +452,11 @@ internal object HistorySyncService {
 
     private fun isNotesOnlyConversation(conversation: HistoryConversationIndexEntry): Boolean =
         conversation.sessions.isEmpty() && (conversation.createdAt != null || conversation.updatedAt != null)
+
+    /** Such a chat cannot be continued, so only the plugin's copy of it is deleted; the agent's own session files stay. */
+    private fun isLastUsedWithUnsupportedAgent(conversation: HistoryConversationIndexEntry): Boolean =
+        conversation.sessions.maxByOrNull { it.updatedAt }
+            ?.let { !AcpAdapterConfig.isSupported(it.adapterName) } == true
 
     private data class AdapterSessionScan(
         val adapterId: String,

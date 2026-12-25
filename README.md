@@ -8,7 +8,6 @@ Built-in AI agent integrations:
 
 - Claude Code
 - Codex
-- Cursor
 - GitHub Copilot
 - Junie
 - Google Antigravity

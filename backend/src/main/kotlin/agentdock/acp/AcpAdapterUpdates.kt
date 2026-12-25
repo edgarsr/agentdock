@@ -21,7 +21,7 @@ internal object AcpAdapterUpdates {
         .build()
 
     fun isUpdateCheckSupported(adapterInfo: AcpAdapterConfig.AdapterInfo): Boolean {
-        if (adapterInfo.id == "cursor-cli" || adapterInfo.distribution.manifestUrl != null) return true
+        if (adapterInfo.distribution.manifestUrl != null) return true
         if (adapterInfo.distribution.version.firstOrNull()?.isDigit() == true) return false
         return when (adapterInfo.distribution.type) {
             AcpAdapterConfig.DistributionType.NPM -> !adapterInfo.distribution.packageName.isNullOrBlank()
@@ -30,9 +30,6 @@ internal object AcpAdapterUpdates {
     }
 
     fun latestAvailableVersion(adapterInfo: AcpAdapterConfig.AdapterInfo): String? {
-        if (adapterInfo.id == "cursor-cli") {
-            return latestCursorVersion()
-        }
         if (adapterInfo.distribution.manifestUrl != null) {
             return latestManifestRelease(adapterInfo)?.version?.trim()
         }
@@ -40,12 +37,6 @@ internal object AcpAdapterUpdates {
             AcpAdapterConfig.DistributionType.NPM -> latestNpmVersion(adapterInfo.distribution.packageName)
             AcpAdapterConfig.DistributionType.ARCHIVE -> latestArchiveVersion(adapterInfo.distribution.updateSource)
         }
-    }
-
-    private fun latestCursorVersion(): String? {
-        val body = httpGet("https://cursor.com/install") ?: return null
-        val match = Regex("""/lab/([^/]+)/""").find(body)
-        return match?.groupValues?.get(1)?.trim()
     }
 
     /** Reads the release manifest of [adapterInfo], or returns `null` without one or when it is unavailable. */

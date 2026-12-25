@@ -4,7 +4,6 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 
 /**
  * Configuration for ACP adapters.
@@ -85,7 +84,6 @@ object AcpAdapterConfig {
         /** Release manifest giving the latest `version` and its download `url`, used instead of [downloadUrl]. */
         val manifestUrl: String? = null,
         val binaryName: PlatformBinary? = null,
-        val extractSubdir: String? = null,
         val updateSource: UpdateSource? = null
     )
 
@@ -107,7 +105,6 @@ object AcpAdapterConfig {
         val distribution: Distribution,
         val launchPath: String = "",
         val launchBinary: PlatformBinary? = null,
-        val clientCapabilitiesMeta: JsonObject = JsonObject(emptyMap()),
         val args: List<String> = emptyList(),
         val platformArgs: Map<String, List<String>> = emptyMap(),
         val patches: List<String> = emptyList(),
@@ -132,7 +129,8 @@ object AcpAdapterConfig {
 
     @Serializable
     private data class ConfigIndex(
-        val files: List<String>
+        val files: List<String>,
+        val retiredAdapters: List<String> = emptyList()
     )
 
     private const val CONFIG_INDEX_FILE = "/acp-adapters/index.json"
@@ -143,9 +141,21 @@ object AcpAdapterConfig {
         isLenient = true
     }
 
+    private val index: ConfigIndex by lazy { json.decodeFromString<ConfigIndex>(readResource(CONFIG_INDEX_FILE)) }
+
     private val loadedConfig: Map<String, AdapterInfo> by lazy { parseConfig() }
 
+    /** Ids of agents earlier plugin versions offered, whose installed files and chats are deleted. */
+    internal val retiredAdapters: List<String> get() = index.retiredAdapters
+
     internal fun isBuiltIn(id: String): Boolean = loadedConfig.containsKey(id)
+
+    /**
+     * False for retired agents and custom ones removed from the configuration. An unknown agent counts as supported,
+     * as a newer plugin version in another IDE may offer it.
+     */
+    internal fun isSupported(id: String): Boolean =
+        if (id.startsWith("custom-acp-")) CustomAcpConfigStore.isConfigured(id) else id !in retiredAdapters
 
     fun getAdapterInfo(name: String): AdapterInfo {
         loadedConfig[name]?.let { return it }
@@ -162,9 +172,6 @@ object AcpAdapterConfig {
     }
 
     private fun parseConfig(): Map<String, AdapterInfo> {
-        val content = readResource(CONFIG_INDEX_FILE)
-        val index = json.decodeFromString<ConfigIndex>(content)
-
         return index.files.associate { file ->
             val resourcePath = if (file.startsWith("/")) file else "/$file"
             val info = json.decodeFromString<AdapterInfo>(readResource(resourcePath))

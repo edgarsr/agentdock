@@ -21,8 +21,6 @@ private data class InstallMetadata(
 
 private data class RuntimePlatform(
     val platform: String,
-    val archiveArch: String,
-    val archiveExt: String,
     val target: String,
     val libc: String,
     val libcSuffix: String,
@@ -157,7 +155,6 @@ internal fun downloadArchiveDistribution(
             if (extractExitCode != 0) return false
         }
 
-        flattenConfiguredExtractSubdir(targetDir, adapterInfo)
         if (runtime.platform != "windows") {
             statusCallback?.invoke("Ensuring executables...")
             ensureExtractedFilesExecutable(targetDir)
@@ -222,15 +219,14 @@ private fun detectRuntimePlatform(): RuntimePlatform {
     val os = System.getProperty("os.name").lowercase()
     val arch = System.getProperty("os.arch").lowercase()
     val isArm64 = arch.contains("aarch64") || arch.contains("arm64")
-    val archiveArch = if (isArm64) "arm64" else "x64"
     val targetArch = if (isArm64) "aarch64" else "x86_64"
     val artifactArch = if (isArm64) "aarch64" else "amd64"
     val goArch = if (isArm64) "arm64" else "amd64"
 
     return when {
-        os.contains("win") -> RuntimePlatform("windows", archiveArch, "zip", "$targetArch-pc-windows-msvc", "msvc", "", targetArch, artifactArch, goArch)
-        os.contains("mac") -> RuntimePlatform("darwin", archiveArch, "tar.gz", "$targetArch-apple-darwin", "", "", targetArch, artifactArch, goArch)
-        else -> RuntimePlatform("linux", archiveArch, "tar.gz", "$targetArch-unknown-linux-gnu", "gnu", "", targetArch, artifactArch, goArch)
+        os.contains("win") -> RuntimePlatform("windows", "$targetArch-pc-windows-msvc", "msvc", "", targetArch, artifactArch, goArch)
+        os.contains("mac") -> RuntimePlatform("darwin", "$targetArch-apple-darwin", "", "", targetArch, artifactArch, goArch)
+        else -> RuntimePlatform("linux", "$targetArch-unknown-linux-gnu", "gnu", "", targetArch, artifactArch, goArch)
     }
 }
 
@@ -244,28 +240,15 @@ private fun resolveArchiveDownloadUrl(
 ): String {
     return template
         .replace("{platform}", runtime.platform)
-        .replace("{arch}", runtime.archiveArch)
         .replace("{targetArch}", runtime.targetArch)
         .replace("{artifactArch}", runtime.artifactArch)
         .replace("{goArch}", runtime.goArch)
         .replace("{osDir}", AcpExecutionMode.hostPlatform())
-        .replace("{ext}", runtime.archiveExt)
         .replace("{exe}", if (runtime.platform == "windows") ".exe" else "")
         .replace("{target}", runtime.target)
         .replace("{libc}", runtime.libc)
         .replace("{libcSuffix}", runtime.libcSuffix)
         .replace("{version}", adapterInfo.distribution.version)
-}
-
-private fun flattenConfiguredExtractSubdir(targetDir: File, adapterInfo: AcpAdapterConfig.AdapterInfo) {
-    val extractSubdir = adapterInfo.distribution.extractSubdir?.trim().orEmpty()
-    if (extractSubdir.isEmpty()) return
-    val nestedDir = File(targetDir, extractSubdir)
-    if (!nestedDir.isDirectory) return
-    nestedDir.listFiles()?.forEach { child ->
-        child.copyRecursively(File(targetDir, child.name), overwrite = true)
-    }
-    nestedDir.deleteRecursively()
 }
 
 private fun ensureExtractedFilesExecutable(targetDir: File) {

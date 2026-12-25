@@ -13,7 +13,7 @@ internal object AcpLoginStatus {
     private const val ACP_METHOD = "acp"
     private const val ANTIGRAVITY_METHOD = "antigravityCliModels"
     private const val CODEX_METHOD = "codexCliLoginStatus"
-    private const val CURSOR_METHOD = "cursorCliStatus"
+    private const val GROK_METHOD = "grokCliStatus"
     private const val COPILOT_RPC_METHOD = "copilotRpcAuthStatus"
     private const val QODER_METHOD = "qoderCliStatus"
     private const val STATUS_TIMEOUT_SECONDS = 10L
@@ -30,7 +30,7 @@ internal object AcpLoginStatus {
         ACP_METHOD -> if (isSupported(adapterInfo, service) == false) null else resolveAcp(adapterInfo.id, service)
         ANTIGRAVITY_METHOD -> runCliStatusCommand(adapterInfo, listOf("models"))?.let(::parseAntigravityLoginStatus)
         CODEX_METHOD -> resolveCodex(adapterInfo)
-        CURSOR_METHOD -> resolveCursor(adapterInfo)
+        GROK_METHOD -> resolveGrok(adapterInfo)
         COPILOT_RPC_METHOD -> AcpCopilotAuthenticationRpc.fetchLoginStatus(adapterInfo.id)
         QODER_METHOD -> resolveQoder(adapterInfo)
         else -> null
@@ -55,8 +55,8 @@ internal object AcpLoginStatus {
     private fun resolveCodex(adapterInfo: AcpAdapterConfig.AdapterInfo): Boolean? =
         runCliStatusCommand(adapterInfo, listOf("login", "status"))?.let(::parseCodexLoginStatus)
 
-    private fun resolveCursor(adapterInfo: AcpAdapterConfig.AdapterInfo): Boolean? =
-        runCliStatusCommand(adapterInfo, listOf("status"))?.let(::parseCursorLoginStatus)
+    private fun resolveGrok(adapterInfo: AcpAdapterConfig.AdapterInfo): Boolean? =
+        runCliStatusCommand(adapterInfo, listOf("status"))?.let(::parseGrokLoginStatus)
 
     private fun resolveQoder(adapterInfo: AcpAdapterConfig.AdapterInfo): Boolean? =
         runCliStatusCommand(adapterInfo, listOf("status"))?.let(::parseQoderLoginStatus)
@@ -92,7 +92,7 @@ internal fun parseCodexLoginStatus(output: String): Boolean? {
     }
 }
 
-internal fun parseCursorLoginStatus(output: String): Boolean? = when {
+internal fun parseGrokLoginStatus(output: String): Boolean? = when {
     output.contains("Not logged in", ignoreCase = true) -> false
     output.contains("Logged in", ignoreCase = true) -> true
     else -> null

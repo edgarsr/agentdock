@@ -28,7 +28,7 @@
     "stdio"
   ],
   "logoutMethod": "cli",
-  "loginStatusMethod": "cursorCliStatus",
+  "loginStatusMethod": "grokCliStatus",
   "cli": {
     "executable": {
       "win": "agent-host.exe",

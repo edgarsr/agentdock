@@ -64,11 +64,8 @@ class AcpQuotaService : Disposable {
                     try {
                         val rawJson = AcpUsageDataFetcher.fetchUsageData(adapter.id, maxAge)
                         // Preserve bridge-pushed data for existing providers on transient failures.
-                        // Cursor has no fallback payload, so an empty response must clear its stale quota.
                         if (rawJson.isNotBlank()) {
                             updateQuotaForAdapter(adapter.id, rawJson)
-                        } else if (adapter.id == "cursor-cli") {
-                            clearQuotaForAdapter(adapter.id)
                         }
                     } catch (e: Exception) {
                         log.warn("Quota poll failed for adapter ${adapter.id}", e)
@@ -89,16 +86,11 @@ class AcpQuotaService : Disposable {
             return
         }
         if (rawJson.isBlank()) {
-            if (adapter.id == "cursor-cli") clearQuotaForAdapter(adapter.id)
             log.debug("Quota update received with empty payload for ${adapter.id}")
             return
         }
 
-        val detail = parseUsageDetail(adapter, rawJson)
-        if (detail == null) {
-            if (adapter.id == "cursor-cli") clearQuotaForAdapter(adapter.id)
-            return
-        }
+        val detail = parseUsageDetail(adapter, rawJson) ?: return
         _quotas.update { it + (adapter.id to detail) }
     }
 
@@ -234,27 +226,6 @@ class AcpQuotaService : Disposable {
                             details.add(if (bucketName == null) "$groupName: $usedPct%" else "$groupName · $bucketName: $usedPct%")
                             percentages["$groupName/${bucketName ?: bucketIndex}"] = usedPct
                             mainPercent = maxOf(mainPercent, usedPct)
-                        }
-                    }
-                }
-                "cursor-cli" -> {
-                    val unlimited = (root["isUnlimited"] as? JsonPrimitive)?.booleanOrNull == true
-                    if (!unlimited) {
-                        val plan = (root["individualUsage"] as? JsonObject)?.get("plan") as? JsonObject
-                        val resetAt = (root["billingCycleEnd"] as? JsonPrimitive)?.contentOrNull
-                        val showPercents = resetAt.isNullOrBlank() || hasDisplayableQuotaReset(resetAt)
-                        if (showPercents && plan != null) {
-                            val cursorModelsPct = roundPercent((plan["autoPercentUsed"] as? JsonPrimitive)?.doubleOrNull)
-                            val otherModelsPct = roundPercent((plan["apiPercentUsed"] as? JsonPrimitive)?.doubleOrNull)
-                            cursorModelsPct?.let {
-                                details.add("Cursor Models: $it%")
-                                percentages["auto"] = it
-                            }
-                            otherModelsPct?.let {
-                                details.add("Other Models: $it%")
-                                percentages["api"] = it
-                            }
-                            mainPercent = listOfNotNull(cursorModelsPct, otherModelsPct).maxOrNull() ?: 0
                         }
                     }
                 }

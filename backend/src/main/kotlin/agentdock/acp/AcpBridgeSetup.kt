@@ -556,7 +556,7 @@ internal fun AcpBridge.installAdapterQueries() {
                 // Unknown until rechecked, so nothing relies on the signed-in state meanwhile.
                 service.loginStatusStates.remove(adapterId)
                 AcpUsageDataFetcher.discardCachedUsage(adapterId)
-                if (adapterId == "cursor-cli" || adapterId == "grok-build") {
+                if (adapterId == "grok-build") {
                     AcpQuotaService.getInstance().clearQuotaForAdapter(adapterId)
                     host.eval(jsCallback("__onUsageData", adapterId.jsStringLiteral(), "''"))
                 }
@@ -663,8 +663,6 @@ internal fun AcpBridge.fetchAndPushUsage(
         )
         if (result.isNotBlank()) {
             AcpQuotaService.getInstance().updateQuotaForAdapter(adapterId, result)
-        } else if (adapterId == "cursor-cli") {
-            AcpQuotaService.getInstance().clearQuotaForAdapter(adapterId)
         }
         push(result)
     }
