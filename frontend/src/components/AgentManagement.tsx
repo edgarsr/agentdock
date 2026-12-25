@@ -9,6 +9,7 @@ import { CopilotUsage } from './usage/CopilotUsage';
 import { CodexUsage } from './usage/CodexUsage';
 import { AntigravityUsage } from './usage/AntigravityUsage';
 import { GrokUsage } from './usage/GrokUsage';
+import { MistralUsage } from './usage/MistralUsage';
 import { QoderUsage } from './usage/QoderUsage';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
@@ -375,6 +376,11 @@ export function AgentManagementView({
                       {showUsage && !isInstalling && isDownloaded && agent.ready === true && agent.id === 'grok-build' && (
                         <UsageSection>
                           <GrokUsage />
+                        </UsageSection>
+                      )}
+                      {showUsage && !isInstalling && isDownloaded && agent.ready === true && agent.id === 'mistral-vibe' && (
+                        <UsageSection>
+                          <MistralUsage />
                         </UsageSection>
                       )}
                       {showUsage && !isInstalling && isDownloaded && agent.ready === true && agent.id === 'qoder' && (

@@ -92,10 +92,23 @@ internal suspend fun Protocol.deleteAcpSession(adapterInfo: AcpAdapterConfig.Ada
 internal suspend fun Protocol.closeAcpSession(sessionId: String): Boolean =
     sendSessionLifecycleRequest("session/close", sessionId)
 
-private suspend fun Protocol.sendSessionLifecycleRequest(method: String, sessionId: String): Boolean = try {
+/** Agents refuse the request when the folder is already trusted or has nothing to trust, so a failure is ignored. */
+internal suspend fun Protocol.trustSessionFolder(adapterInfo: AcpAdapterConfig.AdapterInfo, sessionId: String) {
+    val request = adapterInfo.folderTrustRequest ?: return
+    sendSessionLifecycleRequest(request.method, sessionId, request.params)
+}
+
+private suspend fun Protocol.sendSessionLifecycleRequest(
+    method: String,
+    sessionId: String,
+    params: Map<String, String> = emptyMap()
+): Boolean = try {
     sendRequestRaw(
         MethodName(method),
-        buildJsonObject { put("sessionId", sessionId) }
+        buildJsonObject {
+            put("sessionId", sessionId)
+            params.forEach { (name, value) -> put(name, value) }
+        }
     )
     true
 } catch (error: CancellationException) {

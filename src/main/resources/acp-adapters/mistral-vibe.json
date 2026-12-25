@@ -1,0 +1,38 @@
+{
+  "id": "mistral-vibe",
+  "name": "Mistral Vibe",
+  "iconPathLight": "/icons/mistral-vibe-light.svg",
+  "iconPathDark": "/icons/mistral-vibe-dark.svg",
+  "loginStatusRequest": "_auth/status",
+  "folderTrustRequest": {
+    "method": "_trust/decision",
+    "params": {
+      "decision": "trust_cwd"
+    }
+  },
+  "usageRequest": "_account/read",
+  "distribution": {
+    "type": "archive",
+    "version": "latest",
+    "downloadUrl": "https://github.com/mistralai/mistral-vibe/releases/download/v{version}/vibe-acp-{platform}-{targetArch}-{version}.{archiveExt}",
+    "binaryName": {
+      "win": "vibe-acp.exe",
+      "unix": "vibe-acp"
+    },
+    "updateSource": {
+      "type": "github_release",
+      "owner": "mistralai",
+      "repo": "mistral-vibe"
+    }
+  },
+  "cli": {
+    "executable": {
+      "win": "vibe",
+      "unix": "vibe"
+    },
+    "resumeArgs": [
+      "--resume",
+      "{sessionId}"
+    ]
+  }
+}

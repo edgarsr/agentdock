@@ -14,6 +14,7 @@ Built-in AI agent integrations:
 - Grok Build
 - Kilo
 - Kimi Code
+- Mistral Vibe
 - OpenCode
 - Qoder
 

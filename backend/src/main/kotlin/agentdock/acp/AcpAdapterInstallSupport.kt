@@ -245,6 +245,8 @@ private fun resolveArchiveDownloadUrl(
         .replace("{goArch}", runtime.goArch)
         .replace("{osDir}", AcpExecutionMode.hostPlatform())
         .replace("{exe}", if (runtime.platform == "windows") ".exe" else "")
+        // On macOS and Linux tar keeps the symbolic links that zip extraction would break.
+        .replace("{archiveExt}", if (runtime.platform == "windows") "zip" else "tar.gz")
         .replace("{target}", runtime.target)
         .replace("{libc}", runtime.libc)
         .replace("{libcSuffix}", runtime.libcSuffix)

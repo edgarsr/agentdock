@@ -33,6 +33,7 @@ import agentdock.acp.ensureSharedProcessStarted
 import agentdock.acp.findReasoningEffortOption
 import agentdock.acp.resolveModelToApply
 import agentdock.acp.serializeContentBlock
+import agentdock.acp.trustSessionFolder
 import agentdock.history.AgentDockHistoryService
 import kotlin.time.Duration.Companion.minutes
 
@@ -102,6 +103,7 @@ internal class GitCommitAcpExecutor(
                     ).also { session = it }
                     ephemeralSessionId = newSession.sessionId.value
                     AgentDockHistoryService.registerEphemeralSession(project.basePath, adapterInfo.id, newSession.sessionId.value)
+                    sharedProcess.protocol?.trustSessionFolder(adapterInfo, newSession.sessionId.value)
 
                     val metadata = runtimeMetadata ?: AcpClientService.AdapterRuntimeMetadata(emptyList())
                     val preferredValues = buildMap {

@@ -556,7 +556,7 @@ internal fun AcpBridge.installAdapterQueries() {
                 // Unknown until rechecked, so nothing relies on the signed-in state meanwhile.
                 service.loginStatusStates.remove(adapterId)
                 AcpUsageDataFetcher.discardCachedUsage(adapterId)
-                if (adapterId == "grok-build") {
+                if (adapterId == "grok-build" || adapterId == "mistral-vibe") {
                     AcpQuotaService.getInstance().clearQuotaForAdapter(adapterId)
                     host.eval(jsCallback("__onUsageData", adapterId.jsStringLiteral(), "''"))
                 }

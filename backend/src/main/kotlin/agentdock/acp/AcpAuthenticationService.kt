@@ -73,9 +73,12 @@ internal object AcpAuthenticationService {
         }
         val authenticated = withTimeoutOrNull(AUTH_TIMEOUT) {
             while (true) {
-                if (withContext(Dispatchers.IO) { AcpLoginStatus.resolve(adapterInfo, service) } == true) {
-                    return@withTimeoutOrNull true
+                val loggedIn = withContext(Dispatchers.IO) {
+                    // An agent with its own status method keeps answering signed out when another process signs in.
+                    if (adapterInfo.loginStatusRequest != null) service.loginStatusFromNewProcess(adapterInfo)
+                    else AcpLoginStatus.resolve(adapterInfo, service)
                 }
+                if (loggedIn == true) return@withTimeoutOrNull true
                 delay(AUTH_STATUS_POLL_INTERVAL)
             }
         }

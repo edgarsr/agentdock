@@ -263,6 +263,32 @@ class AcpQuotaService : Disposable {
                         }
                     }
                 }
+                "mistral-vibe" -> {
+                    val month = root["usage"] as? JsonObject
+                    val week = (month?.get("windows") as? JsonArray)?.filterIsInstance<JsonObject>()
+                        ?.find { (it["name"] as? JsonPrimitive)?.contentOrNull == "week" }
+                    fun usedPercent(window: JsonObject?, resetAt: JsonElement?): Int? {
+                        val reset = (resetAt as? JsonPrimitive)?.contentOrNull
+                        if (!reset.isNullOrBlank() && !hasDisplayableQuotaReset(reset)) return null
+                        return roundPercent((window?.get("usagePercentage") as? JsonPrimitive)?.doubleOrNull)
+                    }
+                    val weekPct = usedPercent(week, week?.get("resetsAt"))
+                    val monthPct = usedPercent(month, month?.get("resetAt"))
+
+                    weekPct?.let {
+                        details.add("Weekly: $it%")
+                        percentages["week"] = it
+                    }
+                    monthPct?.let {
+                        details.add("Monthly: $it%")
+                        percentages["month"] = it
+                    }
+
+                    mainPercent = when {
+                        monthPct != null && monthPct > 89 && (weekPct == null || weekPct < 89) -> monthPct
+                        else -> weekPct ?: monthPct ?: 0
+                    }
+                }
             }
             if (details.isEmpty()) null
             else QuotaDetail(adapter.id, adapter.name, mainPercent, details, percentages)

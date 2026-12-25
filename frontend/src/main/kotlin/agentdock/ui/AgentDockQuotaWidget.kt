@@ -143,6 +143,7 @@ class AgentDockQuotaWidget : CustomStatusBarWidget {
             "antigravity" -> "/icons/antigravity.svg"
             "github-copilot-cli" -> if (isDark) "/icons/copilot-dark.svg" else "/icons/copilot-light.svg"
             "grok-build" -> if (isDark) "/icons/grok-build-dark.svg" else "/icons/grok-build-light.svg"
+            "mistral-vibe" -> if (isDark) "/icons/mistral-vibe-dark.svg" else "/icons/mistral-vibe-light.svg"
             else -> "/icons/agent_dock_toolwindow.svg"
         }
         return try {

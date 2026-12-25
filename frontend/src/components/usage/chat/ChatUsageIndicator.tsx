@@ -3,6 +3,7 @@ import { CopilotChatUsage } from './CopilotChatUsage';
 import { CodexChatUsage } from './CodexChatUsage';
 import { AntigravityChatUsage } from './AntigravityChatUsage';
 import { GrokChatUsage } from './GrokChatUsage';
+import { MistralChatUsage } from './MistralChatUsage';
 
 interface ChatUsageIndicatorProps {
   agentId: string;
@@ -29,6 +30,8 @@ export function ChatUsageIndicator({ agentId, modelId }: ChatUsageIndicatorProps
       return <CopilotChatUsage />;
     case 'grok-build':
       return <GrokChatUsage />;
+    case 'mistral-vibe':
+      return <MistralChatUsage />;
     default:
       return null;
   }

@@ -6,13 +6,16 @@ import com.agentclientprotocol.protocol.JsonRpcException
 import com.agentclientprotocol.protocol.Protocol
 import com.agentclientprotocol.rpc.ACPJson
 import com.agentclientprotocol.rpc.JsonRpcErrorCode
+import com.agentclientprotocol.rpc.MethodName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -24,7 +27,38 @@ internal suspend fun AcpClientService.fetchAdapterRuntimeMetadata(
     protocol: Protocol,
     adapterInfo: AcpAdapterConfig.AdapterInfo,
     onConfigMutated: (() -> Unit)? = null
-): AcpClientService.AdapterRuntimeMetadata {
+): AcpClientService.AdapterRuntimeMetadata = withProbeSession(protocol, adapterInfo) { result, sessionId ->
+    val modes = (result["modes"] as? JsonObject)?.takeIf { adapterInfo.legacyModes }
+        ?.let { runCatching { ACPJson.decodeFromJsonElement(SessionModeState.serializer(), it) }.getOrNull() }
+    val configMetadata = runtimeMetadataFromSessionResponseJson(result)
+        .withLegacyMode(adapterInfo, modes?.toConfigOption())
+    val cached = protocol.collectConfigOptionsCatalog(
+        sessionId = sessionId,
+        adapterInfo = adapterInfo,
+        adapterVersion = AcpConfigOptionsCache.adapterVersion(adapterInfo),
+        initialMetadata = configMetadata,
+        existingCache = AcpConfigOptionsCache.readValid(adapterInfo),
+        onConfigMutated = onConfigMutated
+    )
+    AcpConfigOptionsCache.write(cached)
+    cached.toRuntimeMetadata()
+}
+
+/** Sends the adapter's `usageRequest`, which needs a session; null when the agent is not running. */
+internal suspend fun AcpClientService.requestUsage(adapterInfo: AcpAdapterConfig.AdapterInfo): JsonObject? {
+    val method = adapterInfo.usageRequest ?: return null
+    val protocol = activeProcesses[adapterInfo.id]?.takeIf { it.isHealthy() }?.protocol ?: return null
+    return withProbeSession(protocol, adapterInfo) { _, sessionId ->
+        protocol.sendRequestRaw(MethodName(method), buildJsonObject { put("sessionId", sessionId) }) as? JsonObject
+    }
+}
+
+/** Runs [block] with the `session/new` response and the id of a temporary session, which is deleted afterwards. */
+private suspend fun <T> AcpClientService.withProbeSession(
+    protocol: Protocol,
+    adapterInfo: AcpAdapterConfig.AdapterInfo,
+    block: suspend (JsonObject, String) -> T
+): T {
     val defaultProbePath = AcpAdapterPaths.getProbeSessionDir().absolutePath
     var fallbackProbeDir: File? = null
     try {
@@ -45,20 +79,7 @@ internal suspend fun AcpClientService.fetchAdapterRuntimeMetadata(
         configProbeSessionKeys.add(probeSessionKey)
 
         try {
-            val modes = (result["modes"] as? JsonObject)?.takeIf { adapterInfo.legacyModes }
-                ?.let { runCatching { ACPJson.decodeFromJsonElement(SessionModeState.serializer(), it) }.getOrNull() }
-            val configMetadata = runtimeMetadataFromSessionResponseJson(result)
-                .withLegacyMode(adapterInfo, modes?.toConfigOption())
-            val cached = protocol.collectConfigOptionsCatalog(
-                sessionId = sessionId,
-                adapterInfo = adapterInfo,
-                adapterVersion = AcpConfigOptionsCache.adapterVersion(adapterInfo),
-                initialMetadata = configMetadata,
-                existingCache = AcpConfigOptionsCache.readValid(adapterInfo),
-                onConfigMutated = onConfigMutated
-            )
-            AcpConfigOptionsCache.write(cached)
-            return cached.toRuntimeMetadata()
+            return block(result, sessionId)
         } finally {
             try {
                 withContext(NonCancellable) {

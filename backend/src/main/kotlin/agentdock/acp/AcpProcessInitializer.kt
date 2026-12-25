@@ -122,7 +122,8 @@ private suspend fun AcpClientService.initializeFreshProcessAttempt(
     adapterRoot: String,
     command: List<String>,
     attempt: Int,
-    diagnostics: StringBuffer? = null
+    diagnostics: StringBuffer? = null,
+    onInitialized: suspend (Protocol) -> Unit = {}
 ) {
     sharedProcess.stop()
     var stderrThread: Thread? = null
@@ -259,6 +260,7 @@ private suspend fun AcpClientService.initializeFreshProcessAttempt(
         // Advertised by the agents that implement the steering extension, outside the ACP capabilities.
         val steering = (result._meta as? JsonObject)?.get("steering") as? JsonObject
         sharedProcess.steeringSupported = (steering?.get("supported") as? JsonPrimitive)?.booleanOrNull == true
+        onInitialized(protocol)
     } catch (error: Exception) {
         sharedProcess.stop()
         throw error
@@ -287,6 +289,23 @@ internal suspend fun AcpClientService.testCustomAcpConnection(config: CustomAcpC
     }
     return (errorMessage == null) to listOfNotNull(errorMessage, diagnostics.toString().trim().takeIf { it.isNotEmpty() })
         .joinToString("\n\n")
+}
+
+/** Asks a short-lived process for the login status, leaving the adapter's running one and its shown state alone. */
+internal suspend fun AcpClientService.loginStatusFromNewProcess(adapterInfo: AcpAdapterConfig.AdapterInfo): Boolean? {
+    var loggedIn: Boolean? = null
+    try {
+        val root = resolveDownloadPath(adapterInfo)
+        val command = buildAdapterLaunchCommand(root, adapterInfo)
+        initializeFreshProcessAttempt(createSharedProcess(adapterInfo.id), adapterInfo, root, command, 1, StringBuffer()) {
+            loggedIn = AcpLoginStatus.request(adapterInfo, it)
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        // Unknown until the next check.
+    }
+    return loggedIn
 }
 
 private suspend fun AcpClientService.fetchAndStoreRuntimeMetadata(

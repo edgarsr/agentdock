@@ -88,6 +88,12 @@ object AcpAdapterConfig {
     )
 
     @Serializable
+    data class SessionRequest(
+        val method: String,
+        val params: Map<String, String> = emptyMap()
+    )
+
+    @Serializable
     data class AdapterInfo(
         val id: String = "", // Filled after parsing
         val name: String,
@@ -102,6 +108,10 @@ object AcpAdapterConfig {
         val legacyModes: Boolean = false,
         /** Restarts the agent after the config probe, for agents giving later sessions of a process the probe session's directory. */
         val restartAfterProbe: Boolean = false,
+        /** ACP extension request trusting a session's folder, for agents that ignore the `AGENTS.md` of untrusted ones. */
+        val folderTrustRequest: SessionRequest? = null,
+        /** ACP extension method telling the account's usage quotas, sent with a session's id. */
+        val usageRequest: String? = null,
         val distribution: Distribution,
         val launchPath: String = "",
         val launchBinary: PlatformBinary? = null,
@@ -111,6 +121,8 @@ object AcpAdapterConfig {
         val loginMethod: String = "acp",
         val logoutMethod: String = "acp",
         val loginStatusMethod: String = "acp",
+        /** ACP extension method telling the login status, for agents without the draft `auth/status`. */
+        val loginStatusRequest: String? = null,
         val loginArgs: List<String> = listOf("login"),
         val logoutArgs: List<String> = listOf("logout"),
         val agentVersionConfig: AgentVersionConfig? = null,

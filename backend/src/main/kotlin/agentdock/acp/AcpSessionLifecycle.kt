@@ -80,6 +80,8 @@ internal suspend fun AcpClientService.startAgent(
                     systemInstructionsInjectedSessionIds.add(session.sessionId.value)
                 }
 
+                // Before the config options, as trusting the folder makes the agent reload its configuration.
+                sharedProc.protocol?.trustSessionFolder(adapterInfo, session.sessionId.value)
                 context.syncAppliedConfigGeneration()
                 val applied = applySessionConfigOptions(
                     context = context,
@@ -261,6 +263,7 @@ internal suspend fun AcpClientService.loadSessionIntoContext(
         }
     }
     awaitSubagentReplays(session)
+    sharedProc.protocol?.trustSessionFolder(adapterInfo, session.sessionId.value)
     context.syncAppliedConfigGeneration()
 }
 

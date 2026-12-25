@@ -1,6 +1,8 @@
 package agentdock.acp
 
 import com.intellij.openapi.project.ProjectManager
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import java.io.BufferedInputStream
 import java.io.File
@@ -30,6 +32,7 @@ internal object AcpUsageDataFetcher {
         "antigravity",
         "github-copilot-cli",
         "grok-build",
+        "mistral-vibe",
     )
     private data class UsageCacheEntry(val attemptedAtNanos: Long, val value: String)
 
@@ -83,6 +86,7 @@ internal object AcpUsageDataFetcher {
                 "antigravity" -> fetchAntigravityUsageDataUncached()
                 "github-copilot-cli" -> fetchCopilotUsageDataUncached(adapterId)
                 "grok-build" -> fetchGrokUsageDataUncached()
+                "mistral-vibe" -> fetchMistralUsageDataUncached(adapterId)
                 else -> ""
             }
             usageCache[adapterId] = UsageCacheEntry(System.nanoTime(), value)
@@ -204,6 +208,21 @@ internal object AcpUsageDataFetcher {
             Json.parseToJsonElement(output).jsonObject["status"]?.jsonPrimitive?.contentOrNull
         }.getOrNull()
         return if (status == "ok") output else ""
+    }
+
+    /** Asks the agent running in any open project; the account data other than its `budget` is not needed. */
+    private fun fetchMistralUsageDataUncached(adapterId: String): String = runBlocking {
+        val adapterInfo = AcpAdapterConfig.getAdapterInfo(adapterId)
+        val budget = ProjectManager.getInstance().openProjects.filterNot { it.isDisposed }.firstNotNullOfOrNull { project ->
+            try {
+                withTimeoutOrNull(LOCAL_USAGE_TIMEOUT_SECONDS.seconds) {
+                    AcpClientService.getInstance(project).requestUsage(adapterInfo)
+                }?.get("budget") as? JsonObject
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return@runBlocking ""
+        buildJsonObject { put("usage", budget) }.toString()
     }
 
     private fun fetchCopilotUsageDataUncached(adapterId: String): String {

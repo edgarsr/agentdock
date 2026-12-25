@@ -16,6 +16,10 @@ internal suspend fun AcpClientService.handleSessionMetadata(
 ) {
     when (update) {
         is SessionUpdate.AvailableCommandsUpdate -> {
+            // Once initialized, only usage requests open probe sessions, which lack the project's own commands.
+            if (configProbeSessionKeys.contains(configProbeSessionKey(adapterName, sessionId)) &&
+                activeProcesses[adapterName]?.isInitialized == true
+            ) return
             val commands = update.availableCommands.mapNotNull { command ->
                 val name = command.name.trim().ifEmpty { return@mapNotNull null }
                 val hint = (command.input as? AvailableCommandInput.Unstructured)?.hint?.trim()
