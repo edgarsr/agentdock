@@ -66,6 +66,8 @@ export const AgentCallBlock: React.FC<Props> = ({
   const isRecursive = ancestors.has(block.targetChatId);
 
   const [isExpanded, setIsExpanded] = useState(isParentActivePrompt && !isRecursive);
+  // Stays true until the collapse animation (300 ms) has finished, so that there is content to animate.
+  const [isMounted, setIsMounted] = useState(isExpanded);
   const userToggledRef = useRef(false);
 
   const [targetStatus, setTargetStatus] = useState<TargetStatus>(() =>
@@ -111,10 +113,19 @@ export const AgentCallBlock: React.FC<Props> = ({
     }
   }, [targetStatus]);
 
-  // Attach to targetChatId with an isolated requestId and follow live updates while expanded.
+  useEffect(() => {
+    if (isExpanded) {
+      setIsMounted(true);
+      return;
+    }
+    const timer = setTimeout(() => setIsMounted(false), 350);
+    return () => clearTimeout(timer);
+  }, [isExpanded]);
+
+  // Attach to targetChatId with an isolated requestId and follow live updates while mounted.
   // Release rendered messages when collapsed so closed blocks do not retain DOM/memory.
   useEffect(() => {
-    if (!isExpanded || isRecursive) {
+    if (!isMounted || isRecursive) {
       clearBufferedChunks();
       setMessages([]);
       setLoaded(false);
@@ -218,7 +229,7 @@ export const AgentCallBlock: React.FC<Props> = ({
       activeRequestIdRef.current = null;
     };
   }, [
-    isExpanded,
+    isMounted,
     isRecursive,
     block.targetChatId,
     requestAttach,
@@ -230,13 +241,13 @@ export const AgentCallBlock: React.FC<Props> = ({
 
   // Keep status dot accurate even while collapsed.
   useEffect(() => {
-    if ((isExpanded && !isRecursive) || targetStatus !== 'running') return;
+    if ((isMounted && !isRecursive) || targetStatus !== 'running') return;
     return ACPBridge.onStatus((e) => {
       if (e.detail.chatId !== block.targetChatId) return;
       if (e.detail.status === 'ready') setTargetStatus('done');
       else if (e.detail.status === 'error') setTargetStatus('error');
     });
-  }, [isExpanded, isRecursive, targetStatus, block.targetChatId]);
+  }, [isMounted, isRecursive, targetStatus, block.targetChatId]);
 
   const agent = availableAgents.find((a) => a.id === block.targetAgentId);
   const title =
@@ -282,7 +293,7 @@ export const AgentCallBlock: React.FC<Props> = ({
       headerActions={headerActions}
       embedded
     >
-      {!isRecursive && isExpanded && <AgentCallAncestorProvider chatId={block.targetChatId}>
+      {!isRecursive && isMounted && <AgentCallAncestorProvider chatId={block.targetChatId}>
         <EmbeddedConversation key={block.targetChatId} messages={messages} loaded={loaded} deleted={deleted}
           isRunning={isRunning} agentIconPath={agent?.iconPath} onImageClick={onImageClick}
           AssistantMessageComponent={AssistantMessageComponent} />

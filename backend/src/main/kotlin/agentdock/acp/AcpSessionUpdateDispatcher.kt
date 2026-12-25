@@ -1,5 +1,9 @@
 package agentdock.acp
 
+import agentdock.history.HistoryBridge
+import agentdock.history.HistoryConversationIndexService
+import agentdock.history.normalizeHistoryTitle
+import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.model.AvailableCommandInput
 import com.agentclientprotocol.model.SessionUpdate
 import kotlinx.coroutines.Dispatchers
@@ -7,6 +11,7 @@ import kotlinx.coroutines.withContext
 
 // The SDK routes an update to exactly one of notify, the active prompt flow or the
 // unconnected-session handler (including raw config probes).
+@OptIn(UnstableApi::class)
 internal suspend fun AcpClientService.handleSessionMetadata(
     adapterName: String,
     sessionId: String,
@@ -45,6 +50,16 @@ internal suspend fun AcpClientService.handleSessionMetadata(
         }
         is SessionUpdate.CurrentModeUpdate -> {
             if (!isReplay) context?.recordLegacyMode(adapterName, update.currentModeId.value)
+        }
+        is SessionUpdate.SessionInfoUpdate -> {
+            if (isReplay || configProbeSessionKeys.contains(configProbeSessionKey(adapterName, sessionId))) return
+            val title = normalizeHistoryTitle(update.title) ?: return
+            val projectPath = project.basePath?.takeIf(String::isNotBlank) ?: return
+            withContext(Dispatchers.IO) {
+                if (HistoryConversationIndexService.updateSessionTitle(projectPath, adapterName, sessionId, title)) {
+                    HistoryBridge.pushProjectHistoryList(project, projectPath)
+                }
+            }
         }
         else -> Unit
     }

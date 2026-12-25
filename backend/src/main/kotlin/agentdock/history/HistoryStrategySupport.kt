@@ -37,10 +37,14 @@ internal fun parseHistoryTimestamp(value: String?): Long? {
     return value.toLongOrNull() ?: runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()
 }
 
-internal fun fallbackHistoryTitle(raw: String?): String {
-    val normalized = raw?.trim().orEmpty().ifBlank { "Untitled Session" }
+internal fun normalizeHistoryTitle(raw: String?): String? {
+    val normalized = raw?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+    if (normalized.isEmpty()) return null
     return if (normalized.length <= 64) normalized else normalized.take(64) + "..."
 }
+
+internal fun fallbackHistoryTitle(raw: String?): String =
+    normalizeHistoryTitle(raw) ?: "Untitled Session"
 
 internal fun parseSimpleYamlMap(file: File): Map<String, String> {
     if (!file.isFile) return emptyMap()

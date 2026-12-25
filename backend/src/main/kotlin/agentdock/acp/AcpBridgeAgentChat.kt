@@ -370,7 +370,6 @@ internal fun AcpBridge.startChat(
     projectPath: String,
     callerChatId: String,
     agentId: String,
-    title: String?,
     prompt: String,
     model: String?,
     mode: String?,
@@ -392,8 +391,7 @@ internal fun AcpBridge.startChat(
     validateConfigOverrides(adapterInfo.id, null, configOverrides)?.let { return it }
 
     val targetChatId = "${System.currentTimeMillis()}-${agentChatSeq.incrementAndGet()}"
-    val targetTitle = title?.replace(Regex("\\s+"), " ")?.trim()?.takeIf(String::isNotEmpty)
-        ?: titleFromPrompt(prompt)
+    val targetTitle = titleFromPrompt(prompt)
 
     return launchAndWaitDelegatedTurn(
         projectPath = projectPath,

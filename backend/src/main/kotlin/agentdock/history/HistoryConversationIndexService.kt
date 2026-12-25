@@ -8,6 +8,8 @@ import java.time.Instant
  * `@Synchronized` methods use; otherwise a writer working from an older read overwrites the others' changes.
  */
 internal object HistoryConversationIndexService {
+    private val pendingSessionTitles = LinkedHashMap<String, String>()
+
     @Synchronized
     fun upsertRuntimeSessionMetadata(
         projectPath: String?,
@@ -86,6 +88,7 @@ internal object HistoryConversationIndexService {
             else -> return false
         }
 
+        val pendingTitle = pendingSessionTitles.remove("$cleanProjectPath\u0000$cleanAdapterName\u0000$cleanSessionId")
         val existingTitle = mergedConversation?.title?.takeIf { it.isNotBlank() }
         val shouldForceTitle = forceTitle &&
             normalizedTitle.isNotBlank() &&
@@ -95,6 +98,7 @@ internal object HistoryConversationIndexService {
             title = when {
                 shouldForceTitle -> normalizedTitle
                 existingTitle != null -> existingTitle
+                pendingTitle != null -> pendingTitle
                 normalizedTitle.isNotBlank() -> normalizedTitle
                 else -> "Untitled Session"
             },
@@ -298,6 +302,55 @@ internal object HistoryConversationIndexService {
 
         if (updated) {
             HistoryStorage.writeProjectIndex(indexFile, rewritten)
+        }
+        return updated
+    }
+
+    /**
+     * Updates the title of a conversation whose first session matches [adapterName] and [sessionId],
+     * unless the user has set a custom title. Matches [HistorySyncService]'s first-session title rule.
+     */
+    @Synchronized
+    fun updateSessionTitle(
+        projectPath: String?,
+        adapterName: String,
+        sessionId: String,
+        title: String
+    ): Boolean {
+        val cleanProjectPath = canonicalHistoryProjectPath(projectPath)
+        val cleanAdapterName = adapterName.trim()
+        val cleanSessionId = sessionId.trim()
+        val normalizedTitle = normalizeHistoryTitle(title) ?: return false
+        if (cleanProjectPath.isBlank() || cleanAdapterName.isBlank() || cleanSessionId.isBlank()) return false
+
+        val pendingKey = "$cleanProjectPath\u0000$cleanAdapterName\u0000$cleanSessionId"
+        val existing = HistoryStorage.readExistingProjectIndex(cleanProjectPath)
+        var matched = false
+        var updated = false
+        val rewritten = existing.map { conversation ->
+            val firstSession = conversation.sessions.firstOrNull()
+            if (firstSession?.adapterName == cleanAdapterName && firstSession.sessionId == cleanSessionId) {
+                matched = true
+                if (!conversation.titleUserSet && conversation.title != normalizedTitle) {
+                    updated = true
+                    conversation.copy(title = normalizedTitle)
+                } else {
+                    conversation
+                }
+            } else {
+                conversation
+            }
+        }
+        if (matched) {
+            pendingSessionTitles.remove(pendingKey)
+        } else {
+            pendingSessionTitles[pendingKey] = normalizedTitle
+            while (pendingSessionTitles.size > 64) {
+                pendingSessionTitles.remove(pendingSessionTitles.keys.first())
+            }
+        }
+        if (updated) {
+            HistoryStorage.writeProjectIndex(HistoryStorage.ensureProjectIndexFile(cleanProjectPath), rewritten)
         }
         return updated
     }
