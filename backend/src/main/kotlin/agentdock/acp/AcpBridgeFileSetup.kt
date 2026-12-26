@@ -284,7 +284,8 @@ internal fun AcpBridge.installMiscQueries() {
             OpenFileRequest(
                 filePath = obj["filePath"]?.jsonPrimitive?.content ?: "",
                 line = obj["line"]?.jsonPrimitive?.intOrNull ?: -1,
-                osDefault = obj["osDefault"]?.jsonPrimitive?.booleanOrNull ?: false
+                osDefault = obj["osDefault"]?.jsonPrimitive?.booleanOrNull ?: false,
+                browserResource = obj["browserResource"]?.jsonPrimitive?.contentOrNull
             )
         }.getOrNull()
 
@@ -374,7 +375,8 @@ private data class UndoAllFilesRequest(
 private data class OpenFileRequest(
     val filePath: String,
     val line: Int,
-    val osDefault: Boolean = false
+    val osDefault: Boolean = false,
+    val browserResource: String? = null
 )
 
 private data class RankedFileSearchItem(
@@ -403,12 +405,21 @@ private fun AcpBridge.openRequestedFile(request: OpenFileRequest): Boolean {
         val ioFile = File(resolved.canonicalPath)
         if (request.osDefault) {
             if (!ioFile.exists()) return false
-            BrowserUtil.browse(ioFile.toURI().toString())
+            if (request.browserResource == "file") {
+                host.openBinaryFile(resolved.canonicalPath)
+            } else {
+                BrowserUtil.browse(ioFile.toURI().toString())
+            }
             return true
         }
         val vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile)
             ?.takeIf { it.exists() }
             ?: return false
+
+        if (!vf.isDirectory && vf.fileType.isBinary) {
+            host.openBinaryFile(resolved.canonicalPath)
+            return true
+        }
 
         if (request.line >= 0) {
             val descriptor = com.intellij.openapi.fileEditor.OpenFileDescriptor(service.project, vf, request.line, 0)

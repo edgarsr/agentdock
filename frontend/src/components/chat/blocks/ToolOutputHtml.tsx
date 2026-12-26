@@ -2,19 +2,13 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Code, Copy, ExternalLink, Eye } from 'lucide-react';
 import { ACPBridge } from '../../../utils/bridge';
 import hljs from '../../../utils/highlight';
-import { toLocalImagePath } from '../../../utils/imageUrls';
+import { localHtmlUrl } from '../../../utils/imageUrls';
 import { openFile } from '../../../utils/openFile';
 import { sanitizeCodeHtml } from '../../../utils/sanitizeHtml';
 import { Tooltip } from '../shared/Tooltip';
 
 interface Props {
   item: { path: string };
-}
-
-function localHtmlUrl(path: string): string {
-  const normalized = toLocalImagePath(path);
-  const name = normalized.split('/').pop() || 'preview.html';
-  return `html/local/${encodeURIComponent(name)}?path=${encodeURIComponent(normalized)}`;
 }
 
 interface ChatTheme {

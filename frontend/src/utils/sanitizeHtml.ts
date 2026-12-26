@@ -3,7 +3,7 @@ import type { Config, UponSanitizeAttributeHook, UponSanitizeAttributeHookEvent 
 import { isLocalImageHref, localImageUrl } from './imageUrls';
 
 // A slash before any colon identifies a path, allowing local file links with line suffixes.
-const SAFE_URI_PATTERN = /^(?:(?:https?|file):|[A-Za-z]:[\\/]|[^:]*\/|[^:]*$)/i;
+const SAFE_URI_PATTERN = /^(?:(?:https?|file):|[A-Za-z]:(?:[\\/]|%5[Cc])|[^:]*\/|[^:]*$)/i;
 
 function sanitizeWithCodeClasses(html: string, config: Config): string {
   const hook: UponSanitizeAttributeHook = (_node: Element, data: UponSanitizeAttributeHookEvent) => {

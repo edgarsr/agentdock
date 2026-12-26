@@ -2,10 +2,22 @@ export function storedImageUrl(ref: string): string {
   return `images/stored/${ref}`;
 }
 
-export function localImageUrl(path: string, decodeUri = false): string {
+function localResourceUrl(prefix: string, path: string, fallbackName: string, decodeUri = false): string {
   const normalized = toLocalImagePath(path, decodeUri);
-  const name = normalized.split('/').pop() || 'image';
-  return `images/local/${encodeURIComponent(name)}?path=${encodeURIComponent(normalized)}`;
+  const name = normalized.split('/').pop() || fallbackName;
+  return `${prefix}/${encodeURIComponent(name)}?path=${encodeURIComponent(normalized)}`;
+}
+
+export function localImageUrl(path: string, decodeUri = false): string {
+  return localResourceUrl('images/local', path, 'image', decodeUri);
+}
+
+export function localHtmlUrl(path: string, decodeUri = false): string {
+  return localResourceUrl('html/local', path, 'preview.html', decodeUri);
+}
+
+export function localFileUrl(path: string, decodeUri = false): string {
+  return localResourceUrl('files/local', path, 'file', decodeUri);
 }
 
 export function isLocalImageHref(src: string): boolean {
@@ -31,5 +43,5 @@ export function toLocalImagePath(src: string, decodeUri = false): string {
   if (decodeUri) {
     try { path = decodeURIComponent(trimmed); } catch { /* keep literal % */ }
   }
-  return path.replace(/\\/g, '/');
+  return path.replace(/\\/g, '/').replace(/^\/([A-Za-z]:\/)/, '$1');
 }

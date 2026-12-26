@@ -7,6 +7,7 @@ import agentdock.rpc.NativeState
 import agentdock.rpc.ProjectFileResponse
 import agentdock.rpc.UiMessage
 import agentdock.utils.LocalFilePathPolicy
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.platform.project.ProjectId
 import com.intellij.platform.project.findProjectOrNull
 import com.intellij.platform.rpc.backend.RemoteApiProvider
@@ -69,29 +70,44 @@ private class AgentDockRemoteApi : AgentDockRpcApi {
         ProjectFileResponse(bytes = bytes, contentType = contentType)
     }
 
-    override suspend fun readLocalImage(projectId: ProjectId, path: String): ProjectFileResponse? = withContext(Dispatchers.IO) {
-        val project = projectId.findProjectOrNull() ?: return@withContext null
+    private fun resolveLocalFile(projectId: ProjectId, path: String, maxBytes: Long): File? {
+        val project = projectId.findProjectOrNull() ?: return null
         val resolved = LocalFilePathPolicy.resolve(project, path)
-        val file = File(resolved.canonicalPath)
-        if (!file.isFile || file.length() > MAX_LOCAL_IMAGE_BYTES) return@withContext null
+        return File(resolved.canonicalPath).takeIf { it.isFile && it.length() <= maxBytes }
+    }
+
+    override suspend fun readLocalImage(projectId: ProjectId, path: String): ProjectFileResponse? = withContext(Dispatchers.IO) {
+        val file = resolveLocalFile(projectId, path, MAX_LOCAL_IMAGE_BYTES) ?: return@withContext null
         val contentType = previewContentType(file.name).takeIf { it.startsWith("image/") } ?: return@withContext null
         ProjectFileResponse(bytes = file.readBytes(), contentType = contentType)
     }
 
     override suspend fun readLocalHtml(projectId: ProjectId, path: String): ProjectFileResponse? = withContext(Dispatchers.IO) {
-        val project = projectId.findProjectOrNull() ?: return@withContext null
-        val resolved = LocalFilePathPolicy.resolve(project, path)
-        val file = File(resolved.canonicalPath)
-        if (!file.isFile || file.length() > MAX_LOCAL_HTML_BYTES) return@withContext null
+        val file = resolveLocalFile(projectId, path, MAX_LOCAL_HTML_BYTES) ?: return@withContext null
         val ext = file.name.substringAfterLast('.', "").lowercase()
         if (ext != "html" && ext != "htm") return@withContext null
         ProjectFileResponse(bytes = file.readBytes(), contentType = "text/html; charset=utf-8")
+    }
+
+    override suspend fun readLocalFile(projectId: ProjectId, path: String): ProjectFileResponse? = withContext(Dispatchers.IO) {
+        val file = resolveLocalFile(projectId, path, MAX_LOCAL_FILE_BYTES) ?: return@withContext null
+        val previewType = previewContentType(file.name)
+        val contentType = when {
+            previewType.startsWith("image/") || previewType == "application/pdf" -> previewType
+            else -> {
+                val isBinary = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)?.fileType?.isBinary == true
+                if (!isBinary) return@withContext null
+                "application/octet-stream"
+            }
+        }
+        ProjectFileResponse(bytes = file.readBytes(), contentType = contentType, fileName = file.name)
     }
 
     private companion object {
         private const val MAX_PREVIEW_FILE_BYTES = 20L * 1024 * 1024
         private const val MAX_LOCAL_IMAGE_BYTES = 16L * 1024 * 1024
         private const val MAX_LOCAL_HTML_BYTES = 2L * 1024 * 1024
+        private const val MAX_LOCAL_FILE_BYTES = 50L * 1024 * 1024
 
         private fun previewContentType(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
             "html", "htm" -> "text/html; charset=utf-8"
@@ -103,6 +119,7 @@ private class AgentDockRemoteApi : AgentDockRpcApi {
             "jpg", "jpeg" -> "image/jpeg"
             "gif" -> "image/gif"
             "webp" -> "image/webp"
+            "avif" -> "image/avif"
             "bmp" -> "image/bmp"
             "ico" -> "image/x-icon"
             "pdf" -> "application/pdf"

@@ -20,6 +20,7 @@ import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.platform.project.projectId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.awt.Desktop
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /** A page that can show the UI: [JcefUi] or [WebUi]. Only one of a project's pages shows it at a time. */
@@ -176,6 +179,7 @@ internal class FrontendBridge(
                 val terminal = terminal ?: return
                 ApplicationManager.getApplication().invokeLater({ terminal.open(request) }, ModalityState.any())
             }
+            UiMessage.TOPIC_OPEN_BINARY_FILE -> handleBinaryFile(message.payload)
         }
     }
 
@@ -199,7 +203,6 @@ internal class FrontendBridge(
         }
 
         commands.register("openUrl", ::openUrl)
-
         if (LocalBridgeHost.getInstanceOrNull(project) == null) {
             commands.register("openFile", ::openRemoteFile)
         }
@@ -231,6 +234,36 @@ internal class FrontendBridge(
         }, ModalityState.any())
     }
 
+    private fun handleBinaryFile(canonicalPath: String) {
+        if (canonicalPath.isBlank()) return
+        if (shownInBrowser) {
+            eval("window.dispatchEvent(new CustomEvent('agent-dock-download-file',{detail:${canonicalPath.jsStringLiteral()}}));")
+            return
+        }
+        if (LocalBridgeHost.getInstanceOrNull(project) != null) {
+            scope.launch(Dispatchers.IO) { openInOsDefaultApp(File(canonicalPath)) }
+            return
+        }
+        if (FrontendSettings.current.browserAccessEnabled) {
+            AgentDockWebServer.getInstance().localResourceAddress(project, "files/local", canonicalPath)?.let(::openUrl)
+        }
+    }
+
+    private fun openInOsDefaultApp(ioFile: File) {
+        if (!ioFile.isFile) return
+        if (ioFile.extension.lowercase() in EXECUTABLE_EXTENSIONS) return
+        if (!SystemInfo.isWindows && ioFile.canExecute()) return
+        val opened = runCatching {
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                Desktop.getDesktop().open(ioFile)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        if (!opened) BrowserUtil.browse(ioFile.toURI().toString())
+    }
+
     private fun openRemoteFile(payload: String) {
         val obj = runCatching { Json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
         val filePath = obj["filePath"]?.jsonPrimitive?.content.orEmpty()
@@ -240,9 +273,15 @@ internal class FrontendBridge(
             connection.invokeCommand("openFile", payload)
             return
         }
+        val browserResource = obj["browserResource"]?.jsonPrimitive?.contentOrNull
         val fallbackPayload = JsonObject(obj + ("osDefault" to JsonPrimitive(false))).toString()
         if (!FrontendSettings.current.browserAccessEnabled) {
-            connection.invokeCommand("openFile", fallbackPayload)
+            if (browserResource != "file") connection.invokeCommand("openFile", fallbackPayload)
+            return
+        }
+        if (browserResource == "html" || browserResource == "file") {
+            val prefix = if (browserResource == "html") "html/local" else "files/local"
+            AgentDockWebServer.getInstance().localResourceAddress(project, prefix, filePath)?.let(::openUrl)
             return
         }
         scope.launch(Dispatchers.IO) {
@@ -296,5 +335,14 @@ internal class FrontendBridge(
         audioInput.dispose()
         audioOutput.dispose()
         Disposer.dispose(connection)
+    }
+
+    private companion object {
+        val EXECUTABLE_EXTENSIONS = setOf(
+            "exe", "bat", "cmd", "com", "msi", "msp", "scr", "pif", "vbs", "vbe", "js", "jse", "wsf", "wsh",
+            "ps1", "lnk", "jar", "hta", "reg", "inf", "cpl", "msc", "gadget", "ws", "wsc",
+            "app", "command", "action", "workflow", "sh", "bash", "zsh", "ksh", "csh", "dmg", "pkg", "run",
+            "appimage", "deb", "rpm",
+        )
     }
 }

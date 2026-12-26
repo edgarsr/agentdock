@@ -25,7 +25,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -51,6 +53,8 @@ internal class AgentDockWebServer : Disposable {
     private var executor: ExecutorService? = null
     /** Keyed by project and page ID. */
     private val pages = ConcurrentHashMap<String, WebUi>()
+    /** Short-lived single-use tokens for opening one local file from Split Mode JCEF without granting full UI access. */
+    private val fileTokens = ConcurrentHashMap<String, Pair<String, Long>>()
 
     /** Wrong codes given since [windowStart]; past [MAX_FAILURES] no code is accepted until the hour ends. */
     private val attempts = Any()
@@ -82,6 +86,20 @@ internal class AgentDockWebServer : Disposable {
         val code = FrontendSettings.current.browserAccessCode?.takeIf { it.isNotEmpty() } ?: return null
         val path = URI(null, null, "/${pathName(project)}/file/${relativePath.trimStart('/')}", null).toASCIIString()
         return start()?.let { "http://$FILE_HOST:${it.address.port}$path?k=$code" }
+    }
+
+    /** Starts the server if needed and returns a short-lived single-file address (`html/local` or `files/local`). */
+    @Synchronized
+    fun localResourceAddress(project: Project, prefix: String, filePath: String): String? {
+        val normalized = filePath.replace('\\', '/')
+        val name = normalized.substringAfterLast('/').ifBlank { "file" }
+        val uriPath = URI(null, null, "/${pathName(project)}/$prefix/$name", null).toASCIIString()
+        val encodedPath = URLEncoder.encode(normalized, Charsets.UTF_8).replace("+", "%20")
+        val now = System.currentTimeMillis()
+        fileTokens.entries.removeIf { it.value.second <= now }
+        val token = UUID.randomUUID().toString()
+        fileTokens[token] = "$uriPath|$normalized" to (now + FILE_TOKEN_TTL_MS)
+        return start()?.let { "http://localhost:${it.address.port}$uriPath?path=$encodedPath&t=$token" }
     }
 
     /** Tells [project]'s page the address of its page here, or an empty one while the server does not run. */
@@ -141,6 +159,7 @@ internal class AgentDockWebServer : Disposable {
         ProjectManager.getInstance().openProjects.forEach(::pushAddress)
         val projectHashes = pages.keys.map { it.substringBefore('/') }.toSet()
         pages.clear()
+        fileTokens.clear()
         ApplicationManager.getApplication().invokeLater {
             ProjectManager.getInstance().openProjects.filter { it.locationHash in projectHashes }.forEach {
                 val host = AgentDockUiHost.getInstance(it)
@@ -152,10 +171,13 @@ internal class AgentDockWebServer : Disposable {
     private fun handle(exchange: HttpExchange) {
         val path = exchange.requestURI.path
         val fileMatch = FILE_PATH.matchEntire(path)
-        val imageMatch = if (fileMatch == null) IMAGE_PATH.matchEntire(path) else null
-        val htmlMatch = if (fileMatch == null && imageMatch == null) HTML_PATH.matchEntire(path) else null
-        val chatMatch = if (fileMatch == null && imageMatch == null && htmlMatch == null) CHAT_PATH.matchEntire(path) else null
-        val match = if (fileMatch == null && imageMatch == null && htmlMatch == null && chatMatch == null) PAGE_PATH.matchEntire(path) else null
+        val localFileMatch = LOCAL_FILE_PATH.matchEntire(path)
+        val imageMatch = IMAGE_PATH.matchEntire(path)
+        val htmlMatch = HTML_PATH.matchEntire(path)
+        val chatMatch = CHAT_PATH.matchEntire(path)
+        val match = if (fileMatch == null && localFileMatch == null && imageMatch == null && htmlMatch == null && chatMatch == null) {
+            PAGE_PATH.matchEntire(path)
+        } else null
         // Previewed project files run on 127.0.0.1 so their scripts have a different origin from Agent Dock on localhost.
         val host = exchange.requestHeaders.getFirst("Host")?.substringBefore(':')?.lowercase()
         if ((fileMatch != null) != (host == FILE_HOST)) return respond(exchange, 403)
@@ -168,20 +190,24 @@ internal class AgentDockWebServer : Disposable {
         // Other web pages may link to the pages but not send the requests that control the UI.
         val site = exchange.requestHeaders.getFirst("Sec-Fetch-Site")
         if (!isPage && (site == "cross-site" || site == "same-site")) return respond(exchange, 403)
-        val code = FrontendSettings.current.browserAccessCode?.takeIf { it.isNotEmpty() } ?: return respond(exchange, 403)
-        // Ports tell apart the cookies of several IDEs, which the browser sends to every port of the host.
-        val cookieName = "agentDock${exchange.localAddress.port}"
-        val cookies = exchange.requestHeaders["Cookie"].orEmpty().flatMap { it.split(';') }
-            .associate { it.trim().substringBefore('=') to it.trim().substringAfter('=') }
-        val viaAddress = isPage && accepts(query["k"], code)
-        if (!viaAddress && !accepts(cookies[cookieName], code)) {
-            return if (attemptsExhausted()) respond(exchange, 429, TOO_MANY_FAILURES) else respond(exchange, 403)
-        }
-        // A page keeps the code in a cookie for 400 days from its last load, and its address loses the code.
-        if (isPage) exchange.responseHeaders.set("Set-Cookie", "$cookieName=$code; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax")
-        if (viaAddress) {
-            exchange.responseHeaders.set("Location", exchange.requestURI.rawPath)
-            return respond(exchange, 303)
+        val fileTokenAuthorized = (localFileMatch != null || htmlMatch != null) &&
+            acceptsFileToken(query["t"], exchange.requestURI.rawPath, query["path"])
+        if (!fileTokenAuthorized) {
+            val code = FrontendSettings.current.browserAccessCode?.takeIf { it.isNotEmpty() } ?: return respond(exchange, 403)
+            // Ports tell apart the cookies of several IDEs, which the browser sends to every port of the host.
+            val cookieName = "agentDock${exchange.localAddress.port}"
+            val cookies = exchange.requestHeaders["Cookie"].orEmpty().flatMap { it.split(';') }
+                .associate { it.trim().substringBefore('=') to it.trim().substringAfter('=') }
+            val viaAddress = isPage && accepts(query["k"], code)
+            if (!viaAddress && !accepts(cookies[cookieName], code)) {
+                return if (attemptsExhausted()) respond(exchange, 429, TOO_MANY_FAILURES) else respond(exchange, 403)
+            }
+            // A page keeps the code in a cookie for 400 days from its last load, and its address loses the code.
+            if (isPage) exchange.responseHeaders.set("Set-Cookie", "$cookieName=$code; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax")
+            if (viaAddress) {
+                exchange.responseHeaders.set("Location", exchange.requestURI.rawPath)
+                return respond(exchange, 303)
+            }
         }
 
         if (path == "/") return respond(exchange, 200, projectList(), HTML)
@@ -191,6 +217,28 @@ internal class AgentDockWebServer : Disposable {
             val file = runCatching {
                 runBlocking(Dispatchers.IO) { AgentDockRpcApi.getInstance().readProjectFile(project.projectId(), relativePath) }
             }.getOrElse { return respond(exchange, 502) } ?: return respond(exchange, 404)
+            return respondBytes(exchange, 200, file.bytes, file.contentType)
+        }
+        if (localFileMatch != null) {
+            val (name) = localFileMatch.destructured
+            val project = findProject(name) ?: return respond(exchange, 404)
+            val filePath = query["path"]
+            val file = runCatching {
+                runBlocking(Dispatchers.IO) { readLocalFileResource(project, filePath) }
+            }.getOrElse { return respond(exchange, 502) } ?: return respond(exchange, 404)
+            exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
+            when {
+                file.contentType.startsWith("image/") -> {
+                    exchange.responseHeaders.set("Content-Security-Policy", IMAGE_CSP)
+                }
+                file.contentType == "application/pdf" -> {
+                    // Keep frame-ancestors 'none' from above; sandbox blocks Chromium's built-in PDF viewer.
+                }
+                else -> {
+                    exchange.responseHeaders.set("Content-Security-Policy", IMAGE_CSP)
+                    exchange.responseHeaders.set("Content-Disposition", contentDispositionAttachment(file.fileName.ifBlank { filePath.orEmpty() }))
+                }
+            }
             return respondBytes(exchange, 200, file.bytes, file.contentType)
         }
         if (imageMatch != null) {
@@ -260,6 +308,12 @@ internal class AgentDockWebServer : Disposable {
             "addEventListener('pageshow',function(){window.__agentDockUnloading=false;});" +
             "addEventListener('load',function(){\n${BridgeScripts.browserBridge()}\n});</script>"
         return if (end < 0) html else html.substring(0, end) + bridge + html.substring(end)
+    }
+
+    private fun acceptsFileToken(token: String?, rawPath: String, filePath: String?): Boolean {
+        if (token.isNullOrEmpty() || filePath.isNullOrEmpty()) return false
+        val entry = fileTokens.remove(token) ?: return false
+        return entry.second > System.currentTimeMillis() && entry.first == "$rawPath|$filePath"
     }
 
     /** A missing code is not counted: a page that has the cookie loads without `?k=`. */
@@ -349,11 +403,13 @@ internal class AgentDockWebServer : Disposable {
         /** Above what typos and the pages left open with an old code usually cause; the 429 page says how to lift it. */
         private const val MAX_FAILURES = 10
         private const val ATTEMPT_WINDOW_MS = 60 * 60 * 1000L
+        private const val FILE_TOKEN_TTL_MS = 60 * 1000L
         private const val TOO_MANY_FAILURES =
             "Too many wrong access codes. Try again within an hour, or turn Browser Access off and on in the Agent Dock settings."
         private const val HTML = "text/html; charset=utf-8"
         private const val FILE_HOST = "127.0.0.1"
         private val FILE_PATH = Regex("/([^/]+)/file/(.+)")
+        private val LOCAL_FILE_PATH = Regex("/([^/]+)/files/local/(.+)")
         private val IMAGE_PATH = Regex("/([^/]+)/images/(stored|local)/(.+)")
         private val HTML_PATH = Regex("/([^/]+)/html/local/(.+)")
         private val CHAT_PATH = Regex("/([^/]+)/chat/([^/]+)/?")
@@ -391,4 +447,19 @@ internal suspend fun readHtmlResource(
     pathParam: String?,
 ): agentdock.rpc.ProjectFileResponse? = pathParam?.takeIf { it.isNotBlank() }?.let {
     AgentDockRpcApi.getInstance().readLocalHtml(project.projectId(), it)
+}
+
+internal suspend fun readLocalFileResource(
+    project: Project,
+    pathParam: String?,
+): agentdock.rpc.ProjectFileResponse? = pathParam?.takeIf { it.isNotBlank() }?.let {
+    AgentDockRpcApi.getInstance().readLocalFile(project.projectId(), it)
+}
+
+private fun contentDispositionAttachment(fileName: String): String {
+    val safeName = fileName.substringAfterLast('/').substringAfterLast('\\')
+        .takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "download"
+    val ascii = safeName.map { if (it in ' '..'~' && it != '"' && it != '\\' && it != ';') it else '_' }.joinToString("")
+    val encoded = URLEncoder.encode(safeName, Charsets.UTF_8).replace("+", "%20")
+    return """attachment; filename="$ascii"; filename*=UTF-8''$encoded"""
 }

@@ -1,11 +1,28 @@
+import { localFileUrl, localHtmlUrl } from './imageUrls';
 import { openFile } from './openFile';
 
 let linkClicksInstalled = false;
+
+const HTML_FILE_PATTERN = /\.html?$/i;
+const BROWSER_VIEWABLE_BINARY_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg|pdf)$/i;
+
+function triggerBrowserDownload(filePath: string) {
+  const link = document.createElement('a');
+  link.href = localFileUrl(filePath);
+  link.download = '';
+  link.click();
+}
 
 /** Opens every clicked link in the IDE or the system browser, so no link replaces the plugin page. */
 export function installLinkClickHandler() {
   if (typeof window === 'undefined' || linkClicksInstalled) return;
   linkClicksInstalled = true;
+
+  window.addEventListener('agent-dock-download-file', (event) => {
+    if (window.__AGENT_DOCK_CLIENT !== 'browser') return;
+    const filePath = (event as CustomEvent<string>).detail;
+    if (filePath) triggerBrowserDownload(filePath);
+  });
 
   document.addEventListener('click', (event) => {
     const target = event.target as HTMLElement | null;
@@ -26,8 +43,20 @@ export function installLinkClickHandler() {
     event.stopPropagation();
 
     const href = decodeHtmlHref(rawHref);
-    const localFileTarget = parseLocalFileTarget(href);
+    const localFileTarget = parseLocalFileTarget(href, true);
     if (localFileTarget) {
+      const isHtml = localFileTarget.line === undefined && HTML_FILE_PATTERN.test(localFileTarget.path);
+      const isInlineBinary = localFileTarget.line === undefined && BROWSER_VIEWABLE_BINARY_PATTERN.test(localFileTarget.path);
+      if (isHtml || isInlineBinary) {
+        if (window.__AGENT_DOCK_CLIENT === 'browser') {
+          window.open((isHtml ? localHtmlUrl : localFileUrl)(localFileTarget.path), '_blank', 'noopener');
+        } else if (isHtml || /\.svg$/i.test(localFileTarget.path)) {
+          openFile(localFileTarget.path, undefined, true, isHtml ? 'html' : 'file');
+        } else {
+          openFile(localFileTarget.path);
+        }
+        return;
+      }
       openFile(localFileTarget.path, localFileTarget.line);
       return;
     }
@@ -44,10 +73,31 @@ function decodeHtmlHref(href: string): string {
   return textarea.value;
 }
 
-export function parseLocalFileTarget(href: string): { path: string; line?: number } | null {
+export function parseLocalFileTarget(href: string, decodeUri = false): { path: string; line?: number } | null {
   const trimmed = href.trim();
   if (!trimmed) {
     return null;
+  }
+
+  if (/^file:/i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      if (url.protocol !== 'file:') return null;
+      const hashLineMatch = url.hash.match(/^#L(\d+)(?:-L\d+)?$/i);
+      const decodedPath = safeDecodeUriComponent(url.pathname.replace(/^\/([A-Za-z]:\/)/, '$1')).replace(/\\/g, '/');
+      const colonLineMatch = hashLineMatch ? null : decodedPath.match(/^(.*?):(\d+)(?::\d+|-\d+)?$/);
+      const rawPath = colonLineMatch ? colonLineMatch[1] : decodedPath;
+      const line = hashLineMatch
+        ? Number(hashLineMatch[1]) - 1
+        : colonLineMatch ? Number(colonLineMatch[2]) - 1 : undefined;
+      if (!isLikelyLocalFilePath(rawPath)) return null;
+      return {
+        path: rawPath,
+        line: line !== undefined && Number.isFinite(line) && line >= 0 ? line : undefined,
+      };
+    } catch {
+      return null;
+    }
   }
 
   const normalizedHref = normalizeLocalFileHref(trimmed);
@@ -62,10 +112,17 @@ export function parseLocalFileTarget(href: string): { path: string; line?: numbe
     : { path: normalized, line: undefined };
 
   const colonLineMatch = pathWithOptionalLine.path.match(/^(.*?):(\d+)(?::\d+|-\d+)?$/);
-  const rawPath = colonLineMatch ? colonLineMatch[1] : pathWithOptionalLine.path;
+  const splitPath = colonLineMatch ? colonLineMatch[1] : pathWithOptionalLine.path;
+  const rawPath = (decodeUri ? safeDecodeUriComponent(splitPath) : splitPath)
+    .replace(/\\/g, '/')
+    .replace(/^\/([A-Za-z]:\/)/, '$1');
   const line = colonLineMatch
     ? Number(colonLineMatch[2]) - 1
     : pathWithOptionalLine.line;
+
+  if (/^[a-z][a-z0-9+.-]*:/i.test(rawPath) && !/^[A-Za-z]:\//.test(rawPath)) {
+    return null;
+  }
 
   if (!isLikelyLocalFilePath(rawPath)) {
     return null;
@@ -110,24 +167,18 @@ function isLikelyLocalFilePath(path: string): boolean {
   return /^(?!\.)[^\\/:*?"<>|\r\n]+\.[^\\/:*?"<>|\r\n]+$/.test(path);
 }
 
-function normalizeLocalFileHref(href: string): string | null {
-  if (/^file:/i.test(href)) {
-    try {
-      const url = new URL(href);
-      if (url.protocol !== 'file:') {
-        return null;
-      }
-      const path = decodeURIComponent(url.pathname.replace(/^\/([A-Za-z]:\/)/, '$1'));
-      const lineFragment = /^#L\d+(?:-L\d+)?$/i.test(url.hash) ? url.hash : '';
-      return path + lineFragment;
-    } catch {
-      return null;
-    }
+function safeDecodeUriComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
+}
 
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^[A-Za-z]:[\\/]/.test(href)) {
+function normalizeLocalFileHref(href: string): string | null {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^[A-Za-z]:(?:[\\/]|%5[Cc])/.test(href)) {
     return null;
   }
 
-  return href;
+  return href.replace(/^\/([A-Za-z]:[\\/])/, '$1');
 }

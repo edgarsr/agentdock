@@ -83,6 +83,10 @@ class BridgeHost(private val project: Project, private val scope: CoroutineScope
         attachment?.send(UiMessage(UiMessage.TOPIC_TERMINAL, Json.encodeToString(request)))
     }
 
+    fun openBinaryFile(canonicalPath: String) {
+        attachment?.send(UiMessage(UiMessage.TOPIC_OPEN_BINARY_FILE, canonicalPath))
+    }
+
     fun updateSettings(settings: GlobalSettings) {
         nativeState.update { it.copy(settings = settings) }
     }
