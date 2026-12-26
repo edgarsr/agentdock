@@ -52,7 +52,8 @@ class BridgeHost(private val project: Project, private val scope: CoroutineScope
 
     init {
         scope.launch(Dispatchers.IO) {
-            updateSettings(GlobalSettingsStore.load())
+            val loaded = GlobalSettingsStore.load()
+            nativeState.update { if (it.settings == null) it.copy(settings = loaded) else it }
         }
         scope.launch {
             AcpQuotaService.getInstance().quotas.collect { quotas ->

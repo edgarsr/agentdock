@@ -23,8 +23,11 @@ class SettingsBridge(
     fun install() {
         host.register("loadGlobalSettings") {
             scope.launch(Dispatchers.IO) {
-                // The defaults on a failure, as the UI waits for the settings before it shows anything.
-                pushGlobalSettings(host, runCatching { GlobalSettingsStore.load() }.getOrDefault(GlobalSettings()))
+                settingsSaveMutex.withLock {
+                    val loaded = runCatching { GlobalSettingsStore.load() }.getOrNull()
+                    // The defaults on a failure, as the UI waits for the settings before it shows anything.
+                    pushGlobalSettings(host, loaded ?: GlobalSettings(), updateNative = loaded != null)
+                }
             }
         }
 
@@ -59,10 +62,10 @@ class SettingsBridge(
         }
 
         /** Sends the settings to React and refreshes the client-side native snapshot. */
-        fun pushGlobalSettings(host: BridgeHost, settings: GlobalSettings) {
+        fun pushGlobalSettings(host: BridgeHost, settings: GlobalSettings, updateNative: Boolean = true) {
             val encoded = json.encodeToString(GlobalSettingsPayload(settings = settings))
             host.eval(jsCallback("__onGlobalSettings", "JSON.parse(${encoded.jsStringLiteral()})"))
-            host.updateSettings(settings)
+            if (updateNative) host.updateSettings(settings)
         }
     }
 }

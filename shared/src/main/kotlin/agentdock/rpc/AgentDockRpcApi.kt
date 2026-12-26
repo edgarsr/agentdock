@@ -45,8 +45,8 @@ fun <T> ReceiveChannel<T>.batchWith(first: T): List<T> {
 
 @Serializable
 data class NativeState(
-    val settings: GlobalSettings = GlobalSettings(),
-    val quotas: List<QuotaDetail> = emptyList(),
+    val settings: GlobalSettings? = null,
+    val quotas: List<QuotaDetail>? = null,
 )
 
 /**

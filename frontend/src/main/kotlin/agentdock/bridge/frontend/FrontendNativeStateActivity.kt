@@ -38,18 +38,19 @@ class FrontendNativeStateService(
                 val states: Flow<NativeState> = local?.nativeState()
                     ?: AgentDockRpcApi.getInstance().nativeState(project.projectId())
                 states.collect { state ->
-                    FrontendSettings.apply(state.settings)
-                    if (QuotaSnapshot.apply(state.quotas)) audio.playQuotaWarningSound()
-
-                    if (previousWidgetEnabled != state.settings.quotaWidgetEnabled) {
-                        previousWidgetEnabled = state.settings.quotaWidgetEnabled
-                        ApplicationManager.getApplication().invokeLater {
-                            if (!project.isDisposed) {
-                                project.getService(StatusBarWidgetsManager::class.java)
-                                    ?.updateWidget(AgentDockQuotaWidgetFactory::class.java)
+                    state.settings?.let { settings ->
+                        FrontendSettings.apply(settings)
+                        if (previousWidgetEnabled != settings.quotaWidgetEnabled) {
+                            previousWidgetEnabled = settings.quotaWidgetEnabled
+                            ApplicationManager.getApplication().invokeLater {
+                                if (!project.isDisposed) {
+                                    project.getService(StatusBarWidgetsManager::class.java)
+                                        ?.updateWidget(AgentDockQuotaWidgetFactory::class.java)
+                                }
                             }
                         }
                     }
+                    state.quotas?.let { if (QuotaSnapshot.apply(it)) audio.playQuotaWarningSound() }
                 }
             } catch (e: CancellationException) {
                 throw e
