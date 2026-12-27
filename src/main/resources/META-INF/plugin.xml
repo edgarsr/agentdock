@@ -58,9 +58,13 @@
 
     <change-notes><![CDATA[
         <ul>
-            <li>Added a built-in MCP server that lets agents communicate with each other, search and read chats, manage chat bookmarks, and embed HTML content in chat replies.</li>
-            <li>Restructured and optimized how chat history files are stored.</li>
-            <li>UI refinements and minor bug fixes.</li>
+            <li>Removed the standalone Cursor CLI integration.</li>
+            <li>Updated the Grok Build integration, which combines Grok Build and Cursor CLI into a single product.</li>
+            <li>Added Mistral Vibe as a built-in agent.</li>
+            <li>Updated the ACP Kotlin SDK to the latest version.</li>
+            <li>Added support for deleting Google Antigravity conversations.</li>
+            <li>Reworked how subagent activity is tracked and displayed.</li>
+            <li>Minor bug fixes and UI adjustments.</li>
         </ul>
     ]]></change-notes>
 
